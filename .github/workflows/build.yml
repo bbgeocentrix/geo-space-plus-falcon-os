@@ -157,6 +157,22 @@ jobs:
           ls -lah dist/
           rm -f dist/*x86* dist/*x86_64* || true
 
+      - name: Package APKS and XAPK
+        run: |
+          python3 - <<'PYCODE'
+          import json, zipfile
+          vn, vc = "${{ steps.ver.outputs.version_name }}", "${{ steps.ver.outputs.version_code }}"
+          apk = f"dist/GEO-Space-v{vn}-universal.apk"
+          with zipfile.ZipFile(f"dist/GEO-Space-v{vn}.apks", "w") as z:
+              z.write(apk, "base.apk")
+          info = {"xapk_version": 2, "package_name": "bb.geo.dual.space.plus.falcon.os.app",
+                  "name": "GEO-Space", "version_code": vc, "version_name": vn,
+                  "split_apks": [{"file": "base.apk", "id": "base"}]}
+          with zipfile.ZipFile(f"dist/GEO-Space-v{vn}.xapk", "w") as z:
+              z.write(apk, "base.apk")
+              z.writestr("manifest.json", json.dumps(info))
+          PYCODE
+
       - name: Verify APK signatures and package identity
         run: bash tools/verify_apks.sh dist
 
@@ -190,7 +206,7 @@ jobs:
             - Android only (APK / APKS / XAPK including multi-split)
             - No work profile — BlackBox virtual space
             - No x86 / x86_64 builds
-          files: dist/*.apk
+          files: dist/*
           draft: false
           prerelease: false
           generate_release_notes: true
