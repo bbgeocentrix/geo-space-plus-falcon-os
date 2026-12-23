@@ -51,6 +51,9 @@ android {
                 keyAlias System.getenv('KEY_ALIAS') ?: 'geospace'
                 keyPassword System.getenv('KEY_PASSWORD') ?: System.getenv('KEYSTORE_PASSWORD')
             }
+            // V1/V2 APK signature schemes belong to SigningConfig, not BuildType.
+            v1SigningEnabled true
+            v2SigningEnabled true
         }
     }
 
@@ -69,8 +72,6 @@ android {
             zipAlignEnabled true
             signingConfig signingConfigs.release
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            v1SigningEnabled true
-            v2SigningEnabled true
         }
     }
 
