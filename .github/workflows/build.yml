@@ -25,6 +25,9 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
+      - name: Source preflight checks
+        run: python3 tools/verify_project.py
+
       - name: Install Android platform + NDK
         run: |
           sdkmanager --install \
@@ -154,11 +157,14 @@ jobs:
           ls -lah dist/
           rm -f dist/*x86* dist/*x86_64* || true
 
+      - name: Verify APK signatures and package identity
+        run: bash tools/verify_apks.sh dist
+
       - name: Upload artifacts
         uses: actions/upload-artifact@v6
         with:
           name: GEO-Space-v${{ steps.ver.outputs.version_name }}-apks
-          path: dist/*.apk
+          path: dist/*
           if-no-files-found: error
 
       - name: Create / update GitHub Release
