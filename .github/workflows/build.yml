@@ -179,7 +179,10 @@ jobs:
           PYCODE
 
       - name: Verify APK signatures and package identity
-        run: bash tools/verify_apks.sh dist
+        shell: bash
+        run: |
+          echo "Verifier in checkout: $(head -n 2 tools/verify_apks.sh | tail -n 1)"
+          bash tools/verify_apks.sh dist
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v6
