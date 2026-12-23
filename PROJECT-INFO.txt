@@ -1,4 +1,4 @@
-GEO-Space + Falcon OS v3.1.0
+GEO-Space + Falcon OS v3.2.0
 ============================
 Package: bb.geo.dual.space.plus.falcon.os.app
 Languages: Kotlin (host), Gradle, Python (patch/tools), BlackBox engine (Java/JNI, fetched at build)
@@ -8,6 +8,8 @@ Kotlin files (app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/)
   Importer.kt   APK / APKS / XAPK / APKM / OBB import
   AppTools.kt   spaces, storage, CPU/RAM, repair
   Store.kt      GEO-Space folder
+  Engines.kt    launch modes and engine list
+  AppPicker.kt  searchable installed-app list
   App.kt        engine start, logs
   GameTools.kt, Recorder.kt, Bubble.kt, BootReceiver.kt
 

@@ -1,15 +1,12 @@
 GEO-Space + Falcon OS
-Version: 3.1.0 (build 9)
+Version: 3.2.0 (build 10)
 Package: bb.geo.dual.space.plus.falcon.os.app
 Company: GEOCENTRIX-LK
 Owner: BIG BOSS
 
-New in 3.1.0
-- Import APK / APKS / XAPK / APKM (multiple files), XAPK OBB game data, split native libraries.
-- Clone several apps at once, 4 spaces (same app up to 4 times), Multi run.
-- 4-column card home and menu with close button.
-- Long press: info (storage/data/CPU/RAM), shortcut, rename, icon, clone, stop, clear, remove.
-- Google (GSF/GMS/Play Store) and Huawei (HMS/AppGallery) copy from the phone.
-- GEO-Space folder, task manager, stop all.
-- Removed SMS and other high-risk permissions (Play Protect).
-- 30-line crash log, English-only UI, R8 disabled for engine reliability.
+New in 3.2.0
+- 4 s splash with progress bar and blinking text (GEO-Space logo).
+- 1.8 s Falcon OS launch screen with app, space and engine info.
+- Clone list with search bar; your installed apps listed first.
+- Long press: Engine / launch mode. Menu: Engine list.
+- Faster home screen: app list and icons load in the background and are cached.

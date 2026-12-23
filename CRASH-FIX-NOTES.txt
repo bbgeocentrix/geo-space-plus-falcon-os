@@ -1,4 +1,4 @@
-GEO-Space 3.1.0 - fixes
+GEO-Space 3.2.0 - fixes
 =======================
 1. Split APK games crashed: native libraries in split APKs are now extracted (patch.py).
 2. Imports after the first could get a wrong CPU check: each import uses a new folder.
