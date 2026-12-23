@@ -1,85 +1,19 @@
-GEO-Space + Falcon OS - runtime diagnostics and launch fixes
-============================================================
+GEO-Space 3.1.0 - fixes
+=======================
+1. Split APK games crashed: native libraries in split APKs are now extracted (patch.py).
+2. Imports after the first could get a wrong CPU check: each import uses a new folder.
+3. Wrong base APK chosen in APKS/XAPK: base is now detected; standalone and wrong-CPU splits skipped.
+4. XAPK OBB files were not copied: now copied to the virtual OBB folder.
+5. Clone stopped opening after the phone app updated: clone is refreshed before launch.
+6. Release shrinking could remove reflection classes: R8 disabled.
+7. Large games froze the home screen: storage size is measured in the background.
+8. Play services setup failed as a whole when one optional package failed: only GSF, GMS, Play Store are copied.
 
-This update keeps the existing repository layout and current feature set.
-
-Changes
--------
-1. app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/App.kt
-   - Tracks whether BlackBox attach/create completed.
-   - Stops the UI from trying clone operations when the virtual engine failed
-     to initialize.
-   - Writes full Java exception stack traces and nested causes to the local
-     log instead of storing only Throwable.toString().
-   - Keeps the log bounded and local; no remote crash-log upload is enabled.
-   - Isolates Falcon GameTools lifecycle callback failures.
-
-2. app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Main.kt
-   - Host startup splash displays only the GEO-Space logo.
-   - Cloned-app launch displays the Falcon OS logo while the virtual launch
-     request is made.
-   - Reports engine-not-ready, missing launch activity, and launch exceptions
-     more clearly.
-   - Records full stack traces for clone, install, split-copy, and GMS setup
-     exceptions.
-   - Avoids showing an empty clone-app picker when there are no launchable
-     installed apps.
-
-3. app/src/main/AndroidManifest.xml
-   - Preserves the existing cleartext-traffic policy while explicitly
-     resolving the dependency manifest merger conflict.
-   - Removes the deprecated source-manifest extractNativeLibs attribute;
-     native library packaging remains configured in Gradle.
-
-Security note
--------------
-The patch script continues to disable the upstream custom Entry.attach() code
-which loads an inject.so file from a cloned app's private files directory for
-a hard-coded package. This is a custom native-library injection callback, not
-required for normal BlackBox install/launch operations. It remains disabled.
-Remote log sending also remains disabled; crash logs are kept locally.
-
-Known limitation
-----------------
-The supplied screenshot shows a Chromium/HttpEngine native stack trace inside
-Android's /apex/com.android.tethering/lib64/libhttpengine.so, plus a generic
-BackgroundExecutor wrapper exception. It does not include the root Java cause,
-crashed cloned-app package, or full native tombstone. These changes preserve the
-full Java exception for the next reproduction, but do not claim to repair a
-specific Android system HttpEngine defect without the complete device logcat.
-
-For a complete device-side log, connect the phone with USB debugging, reproduce
-one clone launch, then run:
-
-  adb logcat -c
+Not verified on a device. If a clone fails: Menu > Export report, or
   adb logcat -v threadtime > geo-space-crash-log.txt
 
-Stop the log capture after the crash and share geo-space-crash-log.txt. This
-file may contain device/app information; review it before sharing publicly.
-
-Build quality additions
------------------------
-- tools/verify_project.py performs dependency-free source preflight checks.
-- tools/verify_apks.sh verifies APK signatures and package identity after build.
-- GitHub Actions uploads BUILD-VERIFICATION.txt with the APK artifacts.
-- Falcon Control Center now includes Engine health check and consent-based
-  Export diagnostics actions. No third-party runtime dependencies were added.
-
-Permission and startup update (2026-12-23)
------------------------------------------
-- Added POST_NOTIFICATIONS declaration and startup notification-channel setup.
-- Added one-per-process startup review for missing notification, overlay and optional battery-exemption access. Granted items are omitted from later checks.
-- Added optional boot auto-start for the Falcon floating menu; default is OFF and requires the user to enable it.
-- Added WAKE_LOCK and a bounded partial wake lock only during active screen recording.
-- Added checks and user-confirmed request flows for the phone/call-log and all-files permissions already declared by the pinned Bcore manifest; WRITE_CALL_LOG is not requested. APK import still uses ACTION_OPEN_DOCUMENT.
-- Existing pinned BlackBox :Bcore engine is retained; no unrelated third-party runtime library added.
-
-
-Permission / boot integration (v3.0.2)
---------------------------------------
-- Requests only currently missing runtime permissions that are present in the merged APK manifest.
-- Phone/call-log and legacy-storage permissions originate from the pinned Bcore manifest.
-- Android 13+ owns the first notification prompt for this target-SDK 28 build; the app provides a notification-settings link if it was denied earlier.
-- All-files, overlay, and battery-exemption access each require a separate user-confirmed settings action.
-- Boot auto-start is opt-in and only starts the floating menu if overlay permission remains enabled.
-- WAKE_LOCK is bounded to the active screen-recording service.
+Limits
+- SMS permissions removed, so cloned apps cannot read or send SMS.
+- Play Protect decides on its own; a sideloaded virtual-space app can still be warned or blocked.
+- Play Integrity / anti-cheat apps (banking, some games) may refuse to run in any virtual space.
+- A 32-bit-only game needs the armeabi-v7a APK of GEO-Space.

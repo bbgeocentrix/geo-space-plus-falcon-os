@@ -1,37 +1,16 @@
-GEO-Space + Falcon OS v3.0.2 — Full project
-=========================================
+GEO-Space + Falcon OS v3.1.0
+============================
 Package: bb.geo.dual.space.plus.falcon.os.app
-Languages: Kotlin (host) · Gradle · BlackBox engine (Java/JNI at build time)
+Languages: Kotlin (host), Gradle, Python (patch/tools), BlackBox engine (Java/JNI, fetched at build)
 
-geo space/
-├── .github/workflows/build.yml
-├── VERSION.txt
-├── SIGNING.txt
-├── PROJECT-INFO.txt
-├── patch.py
-└── app/
-    ├── build.gradle          (Kotlin plugin + release signing + ABI splits)
-    ├── proguard-rules.pro
-    ├── keystore.properties   (PRIVATE)
-    ├── release.keystore      (PRIVATE PKCS12)
-    ├── debug.jks
-    └── src/main/
-        ├── AndroidManifest.xml
-        ├── kotlin/bb/geo/dual/space/plus/falcon/os/app/
-        │   ├── App.kt
-        │   ├── Main.kt
-        │   ├── GameTools.kt
-        │   ├── Recorder.kt
-        │   └── Bubble.kt
-        └── res/ (drawable, drawable-nodpi logos, xml)
+Kotlin files (app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/)
+  Main.kt       screens, menu, long press, permissions
+  Importer.kt   APK / APKS / XAPK / APKM / OBB import
+  AppTools.kt   spaces, storage, CPU/RAM, repair
+  Store.kt      GEO-Space folder
+  App.kt        engine start, logs
+  GameTools.kt, Recorder.kt, Bubble.kt, BootReceiver.kt
 
-No Java under src/main/java — host is Kotlin only.
-
-Additional quality tooling:
-- tools/verify_project.py
-- tools/verify_apks.sh
-- docs/BUILD-QUALITY.md
-
-Permission and startup management: Android notification prompt, missing-only phone/call-log and legacy-storage runtime requests from the pinned Bcore merged manifest, Android 11+ all-files special access, overlay special access, optional battery-optimization exemption, wake-lock-controlled screen recording, and opt-in boot receiver.
-
-BlackBox engine: the existing pinned NewBlackbox/Bcore integration is already included by the GitHub Actions workflow. No extra third-party BlackBox fork or unverified native library was added; doing so without a compatible API/build test could destabilize the virtual engine.
+Build: GitHub Actions (.github/workflows/build.yml)
+Outputs: armeabi-v7a APK, arm64-v8a APK, universal APK, .apks, .xapk
+Signing: GitHub secrets KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD

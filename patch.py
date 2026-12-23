@@ -94,6 +94,41 @@ if "addAssetPath(ps.pkg.baseCodePath)" in pmc.read_text():
                 }
             } catch (Throwable ignore) {}''')
 
+# 4) Native libraries also live in split APKs (most games). Extract them all.
+cs = ce.read_text()
+anchor = "        if (option.isFlag(InstallOption.FLAG_STORAGE)) {"
+assert anchor in cs, "CopyExecutor storage anchor missing"
+libs = '''        // GEO-Space: extract native libs from split APKs too
+        try {
+            File libDir = BEnvironment.getAppLibDir(ps.pkg.packageName);
+            java.util.List<File> extra = new java.util.ArrayList<>();
+            if (option.isFlag(InstallOption.FLAG_SYSTEM)) {
+                extra.add(new File(ps.pkg.baseCodePath));
+                String[] parts = ps.pkg.applicationInfo == null ? null : ps.pkg.applicationInfo.splitSourceDirs;
+                if (parts != null) for (String x : parts) extra.add(new File(x));
+            } else {
+                File[] kids = new File(ps.pkg.baseCodePath).getParentFile().listFiles();
+                if (kids != null) for (File k : kids)
+                    if (k.getName().endsWith(".apk") && !k.getAbsolutePath().equals(ps.pkg.baseCodePath)) extra.add(k);
+            }
+            for (File f : extra) NativeUtils.copyNativeLib(f, libDir);
+        } catch (Throwable t) {
+            t.printStackTrace();
+        }
+'''
+ce.write_text(cs.replace(anchor, libs + anchor, 1))
+
+# 5) Cloned system apps with no extracted libs on the host use the virtual lib folder
+s = pmc.read_text()
+anchor = "        if (!p.installOption.isFlag(InstallOption.FLAG_SYSTEM)) {\n            ai.nativeLibraryDir"
+assert anchor in s, "nativeLibraryDir anchor missing"
+repl = '''        String[] geoOwn = BEnvironment.getAppLibDir(ai.packageName).list();
+        String[] geoHost = ai.nativeLibraryDir == null ? null : new java.io.File(ai.nativeLibraryDir).list();
+        if (!p.installOption.isFlag(InstallOption.FLAG_SYSTEM)
+                || (geoOwn != null && geoOwn.length > 0 && (geoHost == null || geoHost.length == 0))) {
+            ai.nativeLibraryDir'''
+pmc.write_text(s.replace(anchor, repl, 1))
+
 shutil.rmtree(e/"app"); shutil.copytree("app",e/"app")
 # Android resource merger accepts values resources only as .xml files.
 # Rename a mis-suffixed but well-formed XML resource without discarding it.

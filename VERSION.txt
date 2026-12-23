@@ -1,13 +1,15 @@
 GEO-Space + Falcon OS
-Version: 3.0.2 (build 8)
+Version: 3.1.0 (build 9)
 Package: bb.geo.dual.space.plus.falcon.os.app
 Company: GEOCENTRIX-LK
 Owner: BIG BOSS
 
-Version 3.0.2 highlights
-- Keeps the pinned BlackBox Bcore virtual engine; no unverified substitute runtime added.
-- Startup permission review asks only for missing declared runtime permissions and separately confirms special app access.
-- Android controls the initial notification prompt for this legacy target-SDK build; notification settings remain available in the permission summary.
-- Optional user-enabled boot auto-start for the Falcon floating menu.
-- WAKE_LOCK is used only while screen recording and is released when recording stops.
-- ABI: armeabi-v7a + arm64-v8a + universal (no x86).
+New in 3.1.0
+- Import APK / APKS / XAPK / APKM (multiple files), XAPK OBB game data, split native libraries.
+- Clone several apps at once, 4 spaces (same app up to 4 times), Multi run.
+- 4-column card home and menu with close button.
+- Long press: info (storage/data/CPU/RAM), shortcut, rename, icon, clone, stop, clear, remove.
+- Google (GSF/GMS/Play Store) and Huawei (HMS/AppGallery) copy from the phone.
+- GEO-Space folder, task manager, stop all.
+- Removed SMS and other high-risk permissions (Play Protect).
+- 30-line crash log, English-only UI, R8 disabled for engine reliability.
