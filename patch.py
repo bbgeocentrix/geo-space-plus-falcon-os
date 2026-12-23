@@ -95,5 +95,21 @@ if "addAssetPath(ps.pkg.baseCodePath)" in pmc.read_text():
             } catch (Throwable ignore) {}''')
 
 shutil.rmtree(e/"app"); shutil.copytree("app",e/"app")
+# Android resource merger accepts values resources only as .xml files.
+# Rename a mis-suffixed but well-formed XML resource without discarding it.
+import xml.etree.ElementTree as ET
+values = e/"app/src/main/res/values"
+if values.exists():
+    for resource in sorted(values.rglob("*")):
+        if not resource.is_file() or resource.suffix.lower() == ".xml":
+            continue
+        try:
+            ET.parse(resource)
+        except ET.ParseError as exc:
+            raise SystemExit(f"Invalid values resource XML: {resource}: {exc}")
+        target = resource.with_suffix(".xml")
+        if target.exists():
+            raise SystemExit(f"Cannot rename {resource}: {target} already exists")
+        resource.rename(target)
 assert not any("logs-sender-api" in p.read_text(errors="ignore") for p in e.rglob("*.java"))
 print("patched OK (multi-split enabled)")
