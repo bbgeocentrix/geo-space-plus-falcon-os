@@ -20,12 +20,24 @@ else:
         if app is None:
             errors.append("Manifest has no <application>")
         else:
-            names = {node.get(ns + "name", "") for node in app}
-            for required in (".Main", ".Recorder", ".Bubble"):
+            names = {node.get(ns + "name", ""): node for node in app}
+            for required in (".Main", ".Recorder", ".Bubble", ".BootReceiver"):
                 if required not in names:
                     errors.append(f"Manifest missing component {required}")
+            boot_receiver = names.get(".BootReceiver")
+            if boot_receiver is not None and boot_receiver.get(ns + "exported") != "true":
+                errors.append("BootReceiver must be exported so Android can deliver BOOT_COMPLETED")
             if app.get(ns + "allowBackup") != "false":
                 errors.append("Manifest must keep allowBackup=false")
+        permissions = {node.get("{http://schemas.android.com/apk/res/android}name", "") for node in root.findall("uses-permission")}
+        for required_permission in (
+            "android.permission.POST_NOTIFICATIONS",
+            "android.permission.WAKE_LOCK",
+            "android.permission.RECEIVE_BOOT_COMPLETED",
+            "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
+        ):
+            if required_permission not in permissions:
+                errors.append(f"Manifest missing permission: {required_permission}")
     except ET.ParseError as exc:
         errors.append(f"Manifest XML parse error: {exc}")
 
@@ -47,9 +59,18 @@ if res.exists():
                 errors.append(f"Android values resource must end in .xml: {item.relative_to(ROOT)}")
 
 source = ROOT / "app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app"
-for name in ("App.kt", "Main.kt", "Bubble.kt", "GameTools.kt", "Recorder.kt"):
+for name in ("App.kt", "Main.kt", "BootReceiver.kt", "Bubble.kt", "GameTools.kt", "Recorder.kt"):
     if not (source / name).is_file():
         errors.append(f"Missing Kotlin source: {name}")
+
+main_source = source / "Main.kt"
+if main_source.is_file():
+    main_text = main_source.read_text(encoding="utf-8")
+    for token in ("missingBlackBoxRuntimePermissions", "Environment.isExternalStorageManager()", "Settings.canDrawOverlays(this)", "ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "requestPermissions(missing.toTypedArray()"):
+        if token not in main_text:
+            errors.append(f"Permission flow missing expected check: {token}")
+    if "WRITE_CALL_LOG" in main_text:
+        errors.append("Do not request WRITE_CALL_LOG: GEO-Space does not write call history")
 
 build = ROOT / "app/build.gradle"
 if not build.is_file():
