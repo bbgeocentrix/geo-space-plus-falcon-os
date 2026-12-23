@@ -17,13 +17,17 @@
  <uses-permission android:name="android.permission.RECEIVE_MMS" tools:node="remove"/>
  <uses-permission android:name="android.permission.PROCESS_OUTGOING_CALLS" tools:node="remove"/>
  <uses-permission android:name="android.permission.WRITE_CALL_LOG" tools:node="remove"/>
- <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove"/>
+ <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+ <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+ <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
  <application
   android:name=".App"
   android:label="GEO-Space"
   android:icon="@drawable/geo"
   android:allowBackup="false"
-  android:usesCleartextTraffic="false"
+  android:usesCleartextTraffic="true"
+  android:largeHeap="true"
   tools:replace="android:usesCleartextTraffic"
   android:networkSecurityConfig="@xml/network_security_config"
   android:theme="@android:style/Theme.Material.NoActionBar">
