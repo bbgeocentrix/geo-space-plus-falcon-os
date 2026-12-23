@@ -92,6 +92,52 @@ object AppTools {
         return "CPU ${"%.1f".format(cpu)}% • RAM ${after.sumOf { it.ramKb } / 1024} MB"
     }
 
+    /** Engine stop first, then end any clone process that is still alive. Returns how many were still alive. */
+    fun killAll(c: Context): Int {
+        val apps = list()
+        for (a in apps) try {
+            BlackBoxCore.get().stopPackage(a.pkg, a.userId)
+        } catch (t: Throwable) {
+            App.logThrowable("Stop failed: ${a.pkg}", t)
+        }
+        Thread.sleep(300)
+        val slot = Regex(Regex.escape(c.packageName) + ":p\\d+")
+        val left = processes().filter { p ->
+            p.pid != Process.myPid() && (slot.matches(p.name) || apps.any { matches(p, it.pkg) })
+        }
+        left.forEach { Process.killProcess(it.pid) }
+        return left.size
+    }
+
+    fun clearAllCache(c: Context) {
+        killAll(c)
+        list().forEach { clearCache(it) }
+    }
+
+    /** Erases logins and saved data of every clone. Returns the names that failed. */
+    fun clearAllData(c: Context): List<String> {
+        killAll(c)
+        return list().mapNotNull { a ->
+            try {
+                BlackBoxCore.get().clearPackage(a.pkg, a.userId)
+                null
+            } catch (t: Throwable) {
+                App.logThrowable("Clear data failed: ${a.pkg}", t)
+                a.pkg
+            }
+        }
+    }
+
+    /** Call off the main thread. */
+    fun status(c: Context): String {
+        val apps = list()
+        val procs = processes()
+        val running = apps.map { it.pkg }.distinct().filter { pkg -> procs.any { matches(it, pkg) } }
+        return "Engine: ${if (App.engineReady) "ready" else "not ready"}\n" +
+            "Cloned apps: ${apps.size}\nRunning: ${running.size}\n" +
+            "RAM: ${deviceRam(c)}\nStorage used: ${totalUsed(c) / 1048576} MB"
+    }
+
     fun deviceRam(c: Context): String {
         val m = ActivityManager.MemoryInfo()
         (c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(m)

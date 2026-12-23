@@ -19,8 +19,8 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.io.File
 import kotlin.math.abs
-import top.niunaijun.blackbox.BlackBoxCore
 
 /**
  * Falcon OS floating assistant button.
@@ -119,7 +119,7 @@ class Bubble : Service() {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) togglePanel()
-                    scheduleAutoHide()
+                    if (panel == null) scheduleAutoHide()
                     true
                 }
                 else -> false
@@ -201,19 +201,36 @@ class Bubble : Service() {
                     .putExtra("menu", true)
             )
         }
-        row("⏻  Force-stop all clones") {
-            Thread {
-                try {
-                    for (a in AppTools.list()) {
-                        BlackBoxCore.get().stopPackage(a.pkg, a.userId)
-                    }
-                    h.post {
-                        Toast.makeText(this, "All clones stopped", Toast.LENGTH_SHORT).show()
-                    }
-                } catch (t: Throwable) {
-                    App.logThrowable("Bubble stop-all failed", t)
+        row("📊  Status") {
+            startActivity(
+                Intent(this, Main::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra("status", true)
+            )
+        }
+        val macroOn = File(App.dir, "macro.all").exists()
+        row(if (macroOn) "🎮  Macro / game controls: ON" else "🎮  Macro / game controls: OFF") {
+            background("Macro") {
+                val flag = File(App.dir, "macro.all")
+                AppTools.list().forEach {
+                    if (macroOn) GameTools.cfg(it.pkg, "on").delete() else App.write(GameTools.cfg(it.pkg, "on"), "1")
                 }
-            }.start()
+                if (macroOn) flag.delete() else App.write(flag, "1")
+                AppTools.killAll(this)
+                "Macro ${if (macroOn) "off" else "on"}. Open the app again."
+            }
+        }
+        row("🧽  Clear all app cache") {
+            background("Clear cache") {
+                AppTools.clearAllCache(this)
+                "All app cache cleared"
+            }
+        }
+        row("⏻  Kill all apps") {
+            background("Kill apps") {
+                AppTools.killAll(this)
+                "All clones stopped"
+            }
         }
         row("🧹  Clear host cache") {
             try {
@@ -228,21 +245,35 @@ class Bubble : Service() {
             stopSelf()
         }
 
+        row("—  All settings  —") {}
+        for (title in Main.SETTINGS) row("⚙  $title") {
+            startActivity(
+                Intent(this, Main::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra("action", title)
+            )
+        }
+
         val scroll = ScrollView(this).apply {
             addView(col)
         }
         panel = scroll
         panelLp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            (resources.displayMetrics.heightPixels * 0.6).toInt(),
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
             x = (lp?.x ?: 16) + 8
-            y = (lp?.y ?: 200) + 80
+            y = 100
+        }
+        scroll.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_OUTSIDE) dismissPanel()
+            false
         }
         try {
             wm!!.addView(panel, panelLp)
@@ -250,6 +281,18 @@ class Bubble : Service() {
             App.log("bubble panel: $e")
             panel = null
         }
+    }
+
+    private fun background(name: String, job: () -> String) {
+        Thread {
+            val result = try {
+                job()
+            } catch (t: Throwable) {
+                App.logThrowable("Bubble $name failed", t)
+                "$name failed"
+            }
+            h.post { Toast.makeText(this, result, Toast.LENGTH_SHORT).show() }
+        }.start()
     }
 
     private fun dismissPanel() {

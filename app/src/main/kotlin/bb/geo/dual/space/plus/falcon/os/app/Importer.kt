@@ -12,7 +12,9 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.util.Collections
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 /** Imports APK / APKS / XAPK / APKM, including split APKs and XAPK OBB game data. */
 object Importer {
@@ -46,6 +48,31 @@ object Importer {
         )
     }
 
+    fun isSplitName(name: String): Boolean {
+        val n = name.lowercase()
+        return n.startsWith("config.") || n.startsWith("split_") || n.startsWith("split.")
+    }
+
+    /** base.apk and its splits picked as separate files: bundle them and import as one app. */
+    fun installSet(c: Context, files: List<Pair<Uri, String>>, userId: Int, room: Long): InstallResult {
+        if (files.count { !isSplitName(it.second) } != 1)
+            throw IOException("Select exactly one base APK together with its split APKs")
+        val set = File(c.cacheDir, "set_${System.nanoTime()}.apks")
+        try {
+            ZipOutputStream(set.outputStream().buffered()).use { z ->
+                for ((uri, name) in files) {
+                    z.putNextEntry(ZipEntry(if (isSplitName(name)) name else "base.apk"))
+                    (c.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open $name"))
+                        .use { it.copyTo(z, 65536) }
+                    z.closeEntry()
+                }
+            }
+            return install(c, Uri.fromFile(set), userId, room)
+        } finally {
+            set.delete()
+        }
+    }
+
     fun install(c: Context, uri: Uri, userId: Int, room: Long): InstallResult {
         // A new folder per import: the engine caches CPU checks by file path.
         val dir = File(c.cacheDir, "imp_${System.nanoTime()}").apply { mkdirs() }
@@ -55,7 +82,14 @@ object Importer {
             val apks = mutableListOf<File>()
             var pkgName = ""
             val obbNames = mutableListOf<String>()
-            ZipFile(input).use { z ->
+            val archive = try {
+                ZipFile(input)
+            } catch (e: IOException) {
+                throw IOException("Not a readable APK / APKS / XAPK (damaged or encrypted file)")
+            }
+            archive.use { z ->
+                if (z.getEntry("BundleConfig.pb") != null)
+                    throw IOException("AAB files cannot be installed. Use an APK, APKS or XAPK.")
                 if (z.getEntry("AndroidManifest.xml") == null) {
                     val all = Collections.list(z.entries()).filter { !it.isDirectory }
                     z.getEntry("manifest.json")?.let { m ->

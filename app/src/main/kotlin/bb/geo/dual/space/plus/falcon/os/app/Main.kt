@@ -38,6 +38,7 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.widget.TextClock
 import android.widget.TextView
 import android.widget.Toast
 import top.niunaijun.blackbox.BlackBoxCore
@@ -63,6 +64,7 @@ class Main : Activity() {
     private var pendingBootEnable = false
     private var iconTarget: String? = null
     private var used = 0L
+    private var query = ""
     @Volatile private var cache: List<Triple<VApp, String, Drawable>> = emptyList()
     private var homeLoad = 0
 
@@ -72,6 +74,8 @@ class Main : Activity() {
     companion object {
         private val STYLES = arrayOf("Falcon", "Gaming", "Windows-like", "Ubuntu-like", "Apple-like")
         private const val OPEN = "bb.geo.OPEN_CLONE"
+        /** Titles of menuItems(), shown in the floating button list. */
+        val SETTINGS = arrayOf("Clone apps", "Import files", "Multi run", "Update clones", "Task manager", "GEO folder", "Storage", "OS style", "Power mode", "Rotate", "Sound", "Network", "Display", "Device settings", "About GEO-Space", "Screenshot", "Record", "Permissions", "Boot start", "Engine", "Device info", "Crash log", "Export report", "App lock", "Kill all apps", "Clear all cache", "Clear all data", "Status", "Minimize")
     }
 
     override fun onCreate(b: Bundle?) {
@@ -165,7 +169,7 @@ class Main : Activity() {
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
         l.addView(bar, LinearLayout.LayoutParams(dp(230), dp(8)).apply { topMargin = dp(16) })
         setContentView(l)
-        android.animation.ObjectAnimator.ofInt(bar, "progress", 0, 1000).setDuration(4000).start()
+        android.animation.ObjectAnimator.ofInt(bar, "progress", 0, 1000).setDuration(1500).start()
         // Warm the app list while the splash is visible so home opens at once.
         Thread { cache = loadTiles() }.start()
         Handler(Looper.getMainLooper()).postDelayed({
@@ -180,14 +184,14 @@ class Main : Activity() {
                     App.engineError ?: "BlackBox initialization did not complete. Open Menu → Crash log."
                 )
             }
-            if (intent.getBooleanExtra("menu", false)) menu()
-        }, 4000)
+            runExtra(intent)
+        }, 1500)
     }
 
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         setIntent(i)
-        if (i.action == OPEN) Lock.gate(this) { openShortcut(i) } else if (i.getBooleanExtra("menu", false)) menu()
+        if (i.action == OPEN) Lock.gate(this) { openShortcut(i) } else runExtra(i)
     }
 
     private fun openShortcut(i: Intent) {
@@ -298,8 +302,8 @@ class Main : Activity() {
             .sortedByDescending { sp.getBoolean("pin_${it.first.key}", false) }
 
     private fun fill(holder: ScrollView) {
-        val tiles = cache
-        if (tiles.isEmpty()) {
+        val tiles = cache.filter { it.second.contains(query, true) }
+        if (tiles.isEmpty() && cache.isEmpty()) {
             holder.removeAllViews()
             holder.addView(column().apply {
                 gravity = Gravity.CENTER
@@ -322,10 +326,34 @@ class Main : Activity() {
     private fun home() {
         val l = column()
         l.addView(text("FALCON OS", if (sp.getInt("style", 0) == 1) 32f else 26f, -1))
+        l.addView(TextClock(this).apply {
+            format24Hour = "yyyy:MM:dd   HH:mm:ss"
+            format12Hour = "yyyy:MM:dd   HH:mm:ss"
+            textSize = 16f
+            setTextColor(-1)
+            gravity = Gravity.CENTER
+        })
         val q = sp.getInt("quota", 65536)
         val status = text("GEO-Space  •  ${used / 1048576} / $q MB", 13f, if (used > limit()) 0xffff5555.toInt() else NEON)
         l.addView(status)
         val holder = ScrollView(this).apply { isFillViewport = true }
+        // Keeps the keyboard closed until the search box is tapped.
+        l.isFocusableInTouchMode = true
+        l.addView(EditText(this).apply {
+            hint = "Search apps"
+            isSingleLine = true
+            setText(query)
+            setTextColor(-1)
+            setHintTextColor(NEON)
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, af: Int) {}
+                override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    query = s.toString().trim()
+                    fill(holder)
+                }
+            })
+        })
         l.addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
         val bar = LinearLayout(this)
         fun tool(i: String, s: String, f: () -> Unit) = bar.addView(
@@ -436,7 +464,7 @@ class Main : Activity() {
                     runOnUiThread { fail("Launch error", t.message ?: t.javaClass.name) }
                 }
             }.start()
-        }, 1800)
+        }, 300)
     }
 
     private fun multiRun() {
@@ -463,7 +491,7 @@ class Main : Activity() {
             "Open", "App info (storage, data, CPU, RAM)", "Add home screen shortcut", "Rename",
             "Change icon", "Reset name and icon", "Clone to another space",
             "Game controls: " + if (GameTools.enabled(a.pkg)) "ON" else "OFF",
-            "Force stop", "Clear data", "Remove", "Engine / launch mode", "Clear crash + cache",
+            "Force stop", "Clear data", "Remove", "Clear crash + cache",
             if (GameTools.cfg(a.pkg, "nowebfix").exists()) "Web page fix: OFF" else "Web page fix: ON",
             if (sp.getBoolean("pin_${a.key}", false)) "Unpin from top" else "Pin to top",
             "Compatibility check"
@@ -500,30 +528,25 @@ class Main : Activity() {
                         BlackBoxCore.get().clearPackage(a.pkg, a.userId)
                         home()
                     }
-                    11 -> AlertDialog.Builder(this).setTitle("Engine for $name")
-                        .setSingleChoiceItems(Engines.MODES, Engines.mode(sp, a.key)) { dlg, m ->
-                            sp.edit().putInt("mode_${a.key}", m).apply()
-                            dlg.dismiss()
-                        }.setNeutralButton("Engine list") { _, _ -> engineList() }.show()
-                    12 -> Thread {
+                    11 -> Thread {
                         AppTools.clearCache(a)
                         runOnUiThread { Toast.makeText(this, "Cleared", Toast.LENGTH_SHORT).show() }
                     }.start()
-                    13 -> {
+                    12 -> {
                         val off = GameTools.cfg(a.pkg, "nowebfix")
                         if (off.exists()) off.delete() else App.write(off, "1")
                         BlackBoxCore.get().stopPackage(a.pkg, a.userId)
                     }
-                    14 -> {
+                    13 -> {
                         sp.edit().putBoolean("pin_${a.key}", !sp.getBoolean("pin_${a.key}", false)).apply()
                         cache = cache.sortedByDescending { sp.getBoolean("pin_${it.first.key}", false) }
                         home()
                     }
-                    15 -> Thread {
+                    14 -> Thread {
                         val r = Compat.report(this, a)
                         runOnUiThread { if (!isFinishing) msg(name, r) }
                     }.start()
-                    else -> confirm("Remove $name from Space ${a.userId + 1}?") {
+                    10 -> confirm("Remove $name from Space ${a.userId + 1}?") {
                         BlackBoxCore.get().uninstallPackageAsUser(a.pkg, a.userId)
                         sp.edit().remove("name_${a.key}").apply()
                         iconFile(a.key).delete()
@@ -584,8 +607,12 @@ class Main : Activity() {
 
     // ---------- add / import ----------
     private fun add() {
-        pick("Add app", arrayOf("Clone installed apps", "Import APK / APKS / XAPK files")) { w ->
-            if (w == 0) installed() else chooseFiles()
+        pick("Add app", arrayOf("Clone installed apps", "Import APK / APKS / XAPK files", "ⓘ  Folder info & setup guide")) { w ->
+            when (w) {
+                0 -> installed()
+                1 -> chooseFiles()
+                else -> setupGuide()
+            }
         }
     }
 
@@ -617,18 +644,31 @@ class Main : Activity() {
         }
     }
 
-    private fun engineList() {
-        val tv = TextView(this).apply {
-            text = Engines.catalogText()
-            textSize = 13f
-            setTextColor(0xffe0e0ff.toInt())
-            setPadding(dp(16), dp(12), dp(16), dp(12))
-        }
+    /** The one bundled engine; its launch modes are chosen here. */
+    private fun engines() {
+        val state = if (App.engineReady) "ready" else "not ready"
         AlertDialog.Builder(this)
-            .setTitle("Falcon multi-engine status")
-            .setView(ScrollView(this).apply { addView(tv) })
-            .setPositiveButton("OK", null)
+            .setTitle("NewBlackbox engine: $state")
+            .setItems(arrayOf("Launch mode for one app", "Launch mode for all apps", "Engine health check")) { _, w ->
+                val apps = AppTools.list()
+                when {
+                    w == 2 -> engineHealth()
+                    apps.isEmpty() -> msg("Engine", "Add apps first.")
+                    w == 0 -> pick("Choose app", Array(apps.size) { "${label(apps[it])} • Space ${apps[it].userId + 1}" }) {
+                        chooseMode(listOf(apps[it]))
+                    }
+                    else -> chooseMode(apps)
+                }
+            }
+            .setNegativeButton("Close", null)
             .show()
+    }
+
+    private fun chooseMode(apps: List<VApp>) = pick("Launch mode", Engines.MODES) { m ->
+        val edit = sp.edit()
+        apps.forEach { edit.putInt("mode_${it.key}", m) }
+        edit.apply()
+        Toast.makeText(this, Engines.MODES[m], Toast.LENGTH_SHORT).show()
     }
 
 
@@ -664,6 +704,11 @@ class Main : Activity() {
 
     private fun importFiles(uris: List<Uri>) {
         chooseSpace { space ->
+            val names = uris.mapIndexed { n, u -> fileName(u, n) }
+            if (uris.size > 1 && names.all { it.endsWith(".apk", true) } && names.any { Importer.isSplitName(it) }) {
+                work("Split APK set") { Importer.installSet(this, uris.zip(names), space, limit() - AppTools.totalUsed(this)) }
+                return@chooseSpace
+            }
             batch("Import", uris.mapIndexed { n, u ->
                 val job: () -> InstallResult = { Importer.install(this, u, space, limit() - AppTools.totalUsed(this)) }
                 fileName(u, n) to job
@@ -767,9 +812,7 @@ class Main : Activity() {
     }
 
     // ---------- Falcon menu: 4-column cards + close ----------
-    private fun menu() {
-        val d = Dialog(this, android.R.style.Theme_Material_NoActionBar)
-        val items: List<Triple<String, String, () -> Unit>> = listOf(
+    private fun menuItems(): List<Triple<String, String, () -> Unit>> = listOf(
             Triple("apps", "Clone apps", { installed() }),
             Triple("file", "Import files", { chooseFiles() }),
             Triple("apps", "Multi run", { multiRun() }),
@@ -791,15 +834,21 @@ class Main : Activity() {
             Triple("file", "Record", { record() }),
             Triple("gear", "Permissions", { accessSummary() }),
             Triple("bolt", "Boot start", { toggleBootAutoStart() }),
-            Triple("chip", "Engine health", { engineHealth() }),
-            Triple("chip", "Engine list", { engineList() }),
+            Triple("chip", "Engine", { engines() }),
+            Triple("chip", "Device info", { deviceInfo() }),
             Triple("log", "Crash log", { msg("Last 30 lines", App.read(File(App.dir, "log.txt"))) }),
             Triple("file", "Export report", { shareDiagnostics() }),
             Triple("gear", "App lock", { Lock.setup(this) }),
-            Triple("gear", "About", { msg("GEO Space", "Falcon OS\nVersion ${version()}\nGEOCENTRIX-LK\nOwner: BIG BOSS\nEngine: NewBlackbox") }),
-            Triple("off", "Stop all apps", { stopAll() }),
+            Triple("off", "Kill all apps", { killAllApps() }),
+            Triple("disk", "Clear all cache", { clearAllCache() }),
+            Triple("off", "Clear all data", { clearAllData() }),
+            Triple("chip", "Status", { showStatus() }),
             Triple("off", "Minimize", { moveTaskToBack(true); Unit })
         )
+
+    private fun menu() {
+        val d = Dialog(this, android.R.style.Theme_Material_NoActionBar)
+        val items = menuItems()
         val box = column()
         val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(text("FALCON CONTROL CENTER", 18f, -1), LinearLayout.LayoutParams(0, -2, 1f))
@@ -854,33 +903,88 @@ class Main : Activity() {
         }.start()
     }
 
-    private fun stopAll() {
-        AppTools.list().forEach {
-            try {
-                BlackBoxCore.get().stopPackage(it.pkg, it.userId)
+    private fun busy(title: String, job: () -> String) {
+        val progress = AlertDialog.Builder(this).setTitle(title).setMessage("Working…").setCancelable(false).show()
+        Thread {
+            val result = try {
+                job()
             } catch (t: Throwable) {
-                App.logThrowable("Stop failed: ${it.pkg}", t)
+                App.logThrowable("$title failed", t)
+                "Failed: ${t.message ?: t.javaClass.simpleName}"
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                progress.dismiss()
+                home()
+                msg(title, result)
+            }
+        }.start()
+    }
+
+    private fun killAllApps() = busy("Kill all apps") {
+        AppTools.killAll(this)
+        "All cloned apps stopped."
+    }
+
+    private fun clearAllCache() = busy("Clear all cache") {
+        AppTools.clearAllCache(this)
+        "Cache cleared. Logins and data are kept."
+    }
+
+    private fun clearAllData() = confirm("Erase ALL data and logins of EVERY cloned app? This cannot be undone.") {
+        busy("Clear all data") {
+            val failed = AppTools.clearAllData(this)
+            if (failed.isEmpty()) "All app data cleared." else "Failed: ${failed.joinToString()}"
+        }
+    }
+
+    private fun showStatus() = busy("Falcon-Os status") { AppTools.status(this) }
+
+    private fun runExtra(i: Intent) {
+        val action = i.getStringExtra("action")
+        val status = i.getBooleanExtra("status", false)
+        val openMenu = i.getBooleanExtra("menu", false)
+        i.removeExtra("action")
+        i.removeExtra("status")
+        i.removeExtra("menu")
+        if (action == null && !status && !openMenu) return
+        // Actions from the floating button still respect the app lock.
+        Lock.gate(this) {
+            when {
+                action != null -> menuItems().firstOrNull { it.second == action }?.third?.invoke()
+                status -> showStatus()
+                else -> menu()
             }
         }
-        Toast.makeText(this, "All cloned apps stopped", Toast.LENGTH_SHORT).show()
     }
 
-    private fun services() {
-        // Google Play fully removed from Falcon OS / GEO-Space.
-        // Cloned apps install only via engine (BlackBoxCore.installPackageAsUser)
-        // or APK / APKS / XAPK import — no Play Store dependency.
-        msg(
-            "Play Store removed",
-            """GEO-Space does not use Google Play.
+    private fun deviceInfo() = msg(
+        "Device info",
+        "${Build.MANUFACTURER} ${Build.MODEL}\nAndroid ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
+            "CPU: ${Build.SUPPORTED_ABIS.joinToString()}\n" +
+            "GEO-Space build: ${if (android.os.Process.is64Bit()) "64-bit" else "32-bit"}\n" +
+            "RAM: ${AppTools.deviceRam(this)}\nVersion: ${version()}"
+    )
 
-Install clones from:
-• Menu → Clone apps (device packages)
-• Import APK / APKS / XAPK / APKM
-
-Optional HMS packages can still be cloned if already on the device."""
-        )
+    private fun setupGuide() {
+        Store.prepare(this)
+        val found = Store.dir(this, "Imports").listFiles()?.count {
+            it.extension.lowercase() in listOf("apk", "apks", "xapk", "apkm")
+        } ?: 0
+        AlertDialog.Builder(this)
+            .setTitle("Folder info & setup guide")
+            .setMessage(
+                "Folder:\n${Store.root(this).path}\n\nFiles waiting in Imports: $found\n\n" +
+                    "1. Copy your APK / APKS / XAPK files into the Imports folder.\n" +
+                    "2. Tap Open folder below, then Import from folder.\n" +
+                    "3. Choose a Space.\n4. Tap the app on the home page to run it.\n\n" +
+                    "Split APKs: use Add → Import and select the base APK and all its splits together.\n\n" +
+                    "32-bit app on a 64-bit phone: install the armeabi-v7a build of GEO-Space."
+            )
+            .setPositiveButton("Open folder") { _, _ -> folder() }
+            .setNegativeButton("Close", null)
+            .show()
     }
-
 
     private fun folder() {
         Store.prepare(this)
@@ -1391,7 +1495,7 @@ Optional HMS packages can still be cloned if already on the device."""
         AlertDialog.Builder(this)
             .setTitle("About")
             .setView(tv)
-            .setPositiveButton("Engine list") { _, _ -> engineList() }
+            .setPositiveButton("Engine") { _, _ -> engines() }
             .setNegativeButton("Close", null)
             .show()
     }
