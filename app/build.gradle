@@ -17,8 +17,8 @@ android {
         applicationId "bb.geo.dual.space.plus.falcon.os.app"
         minSdk 24
         targetSdk rootProject.ext.targetSdkVersion
-        versionCode 18
-        versionName "3.8.2"
+        versionCode 20
+        versionName "3.10.0"
         proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
     }
 
