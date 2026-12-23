@@ -1,0 +1,34 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+ <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
+ <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+ <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+ <application
+  android:name=".App"
+  android:label="GEO-Space"
+  android:icon="@drawable/geo"
+  android:allowBackup="false"
+  android:extractNativeLibs="true"
+  android:usesCleartextTraffic="false"
+  android:networkSecurityConfig="@xml/network_security_config"
+  android:theme="@android:style/Theme.Material.NoActionBar">
+  <activity
+   android:name=".Main"
+   android:exported="true"
+   android:launchMode="singleTask"
+   android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+   <intent-filter>
+    <action android:name="android.intent.action.MAIN"/>
+    <category android:name="android.intent.category.LAUNCHER"/>
+   </intent-filter>
+  </activity>
+  <service
+   android:name=".Recorder"
+   android:exported="false"
+   android:foregroundServiceType="mediaProjection"/>
+  <service
+   android:name=".Bubble"
+   android:exported="false"/>
+ </application>
+</manifest>
