@@ -1,12 +1,11 @@
 GEO-Space + Falcon OS
-Version: 3.2.0 (build 10)
+Version: 3.5.0 (build 13)
 Package: bb.geo.dual.space.plus.falcon.os.app
 Company: GEOCENTRIX-LK
 Owner: BIG BOSS
 
-New in 3.2.0
-- 4 s splash with progress bar and blinking text (GEO-Space logo).
-- 1.8 s Falcon OS launch screen with app, space and engine info.
-- Clone list with search bar; your installed apps listed first.
-- Long press: Engine / launch mode. Menu: Engine list.
-- Faster home screen: app list and icons load in the background and are cached.
+New in 3.5.0
+- Default storage limit raised from 1 GB to 64 GB; large heap enabled.
+- http pages allowed, for cloned browsers.
+- Google services install uses the engine's own installer when it has one.
+- Clear message for 32-bit-only apps.
