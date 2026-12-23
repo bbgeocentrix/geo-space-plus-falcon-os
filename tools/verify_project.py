@@ -59,7 +59,7 @@ if res.exists():
                 errors.append(f"Android values resource must end in .xml: {item.relative_to(ROOT)}")
 
 source = ROOT / "app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app"
-for name in ("App.kt", "Main.kt", "BootReceiver.kt", "Bubble.kt", "GameTools.kt", "Recorder.kt"):
+for name in ("App.kt", "Main.kt", "BootReceiver.kt", "Store.kt", "Importer.kt", "AppTools.kt", "Engines.kt", "AppPicker.kt", "Bubble.kt", "GameTools.kt", "Recorder.kt"):
     if not (source / name).is_file():
         errors.append(f"Missing Kotlin source: {name}")
 
