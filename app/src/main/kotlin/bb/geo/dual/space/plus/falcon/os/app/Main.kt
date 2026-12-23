@@ -27,6 +27,7 @@ import android.widget.EditText
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -45,6 +46,9 @@ class Main : Activity() {
     private val NEON = 0xff00bfff.toInt()
     private lateinit var sp: SharedPreferences
     private var ready = false
+    private var cloneLaunchPending = false
+    private var cloneLaunchPaused = false
+    private var launchToken = 0
 
     companion object {
         private val STYLES = arrayOf("Falcon", "Gaming", "Windows-like", "Ubuntu-like", "Apple-like")
@@ -66,7 +70,13 @@ class Main : Activity() {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             full()
-            if (ready) home()
+            if (ready) {
+                if (cloneLaunchPending && cloneLaunchPaused) {
+                    cloneLaunchPending = false
+                    cloneLaunchPaused = false
+                }
+                home()
+            }
         }
     }
 
@@ -137,6 +147,26 @@ class Main : Activity() {
         if (i.getBooleanExtra("menu", false)) menu()
     }
 
+    override fun onPause() {
+        if (cloneLaunchPending) cloneLaunchPaused = true
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // A virtual app normally pauses this host Activity while it is visible.
+        // When the user returns, restore the Falcon OS app grid.
+        if (cloneLaunchPending && cloneLaunchPaused) {
+            Handler(Looper.getMainLooper()).postDelayed({
+                if (!isFinishing && !isDestroyed && cloneLaunchPending) {
+                    cloneLaunchPending = false
+                    cloneLaunchPaused = false
+                    home()
+                }
+            }, 350)
+        }
+    }
+
     private fun sizeOf(f: File?): Long {
         if (f == null) return 0
         if (f.isFile) return f.length()
@@ -172,16 +202,18 @@ class Main : Activity() {
         l.addView(text("GEO-Space  •  $u / $q MB", 13f, if (used() > limit()) 0xffff5555.toInt() else NEON))
         l.addView(button("add", "Add app • App එකක් දාන්න") { add() })
         val cols = maxOf(3, resources.displayMetrics.widthPixels / dp(if (st == 1) 110 else 88))
+        val installedApps = apps()
         val g = GridLayout(this).apply { columnCount = cols }
         val pm = packageManager
-        for (a in apps()) {
+        for (a in installedApps) {
             val pkg = a.packageName
             var name: CharSequence = pkg
             var icon: Drawable = getDrawable(R.drawable.apps)!!
             try {
                 name = a.loadLabel(pm)
                 icon = a.loadIcon(pm)
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                App.logThrowable("Load cloned-app icon failed: $pkg", t)
             }
             val label = name.toString()
             val cell = text(label, 11f, NEON).apply {
@@ -193,7 +225,26 @@ class Main : Activity() {
             }
             g.addView(cell, (resources.displayMetrics.widthPixels - dp(32)) / cols, dp(96))
         }
-        l.addView(ScrollView(this).apply { addView(g) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (installedApps.isEmpty()) {
+            val empty = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER
+                setPadding(dp(20), dp(32), dp(20), dp(32))
+                addView(text(
+                    if (App.engineReady) "No cloned apps found" else "Virtual engine is not ready",
+                    18f, -1
+                ))
+                addView(text(
+                    if (App.engineReady) "Tap Add app to clone an installed app or import an APK / APKS / XAPK file."
+                    else (App.engineError ?: "Open Crash log for engine diagnostics."),
+                    13f, NEON
+                ))
+                addView(button("rotate", "Refresh app list") { home() })
+            }
+            l.addView(empty, LinearLayout.LayoutParams(-1, 0, 1f))
+        } else {
+            l.addView(ScrollView(this).apply { addView(g) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        }
         l.addView(
             button("bubble", "Falcon Menu") { menu() },
             LinearLayout.LayoutParams(if (st == 4) -2 else -1, dp(56))
@@ -203,51 +254,92 @@ class Main : Activity() {
 
     private fun launch(pkg: String) {
         if (!App.engineReady) {
-            msg(
-                "Virtual engine unavailable",
-                App.engineError ?: "Restart GEO-Space and check Falcon Menu → Crash log."
-            )
+            msg("Virtual engine unavailable", App.engineError ?: "Restart GEO-Space and check Falcon Menu → Crash log.")
             return
         }
         if (used() > limit()) {
             msg("Storage limit", "Over the limit. Remove an app or raise it.\nසීමාව ඉක්මවා ඇත.")
             return
         }
+        if (cloneLaunchPending) return
 
-        // Falcon OS branding is used as a short launch screen for cloned apps.
+        // Verify that the requested package is actually installed in BlackBox.
+        val virtualApp = try {
+            apps().firstOrNull { it.packageName == pkg }
+        } catch (t: Throwable) {
+            App.logThrowable("Verify cloned app before launch: $pkg", t)
+            null
+        }
+        if (virtualApp == null) {
+            home()
+            msg("Cloned app unavailable", "$pkg is not present in the virtual app list. Refresh the list or install the app again.")
+            return
+        }
+
+        cloneLaunchPending = true
+        cloneLaunchPaused = false
+        val token = ++launchToken
+        val appLabel = try { virtualApp.loadLabel(packageManager).toString() } catch (_: Throwable) { pkg }
+        val status = text("Checking virtual engine…", 13f, NEON)
         val loading = column().apply {
             gravity = android.view.Gravity.CENTER
             addView(ImageView(this@Main).apply {
                 setImageResource(R.drawable.falcon)
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 contentDescription = "Falcon OS"
-            }, dp(190), dp(190))
-            addView(text("Starting cloned app…", 14f, NEON))
+            }, dp(160), dp(160))
+            addView(text("FALCON OS", 22f, -1))
+            addView(text("Launching $appLabel", 14f, NEON))
+            addView(status)
+            addView(ProgressBar(this@Main, null, android.R.attr.progressBarStyleHorizontal).apply {
+                isIndeterminate = true
+                max = 100
+                contentDescription = "Cloned app launch progress"
+            }, LinearLayout.LayoutParams(dp(230), dp(8)).apply {
+                topMargin = dp(18)
+            })
+            addView(text("Preparing virtual app environment", 11f, 0xffaaaaaa.toInt()))
         }
         setContentView(loading)
-        Handler(Looper.getMainLooper()).postDelayed({
+
+        // launchApk exposes only a success/failure result, not byte/task progress.
+        // Keep the bar indeterminate rather than showing a fabricated percentage.
+        Handler(Looper.getMainLooper()).post {
+            if (token != launchToken || isFinishing || isDestroyed) return@post
             try {
+                status.text = "Starting $appLabel…"
+                App.log("Launch started: package=$pkg")
                 val launched = BlackBoxCore.get().launchApk(pkg, 0)
                 if (!launched) {
+                    cloneLaunchPending = false
+                    cloneLaunchPaused = false
                     home()
-                    msg("Launch failed", "No launchable activity was found for $pkg.")
-                    return@postDelayed
+                    msg("Launch failed", "BlackBox did not find a launchable activity for $appLabel ($pkg). Reinstall the clone and check Crash log.")
+                    return@post
                 }
-                App.log("Launch requested: $pkg")
-                // If no virtual activity takes focus, restore the host UI and
-                // report a useful error instead of leaving the Falcon screen up.
+                status.text = "Waiting for $appLabel to open…"
+                App.log("Launch request accepted: package=$pkg")
+
+                // If the virtual Activity never takes the host away, recover the UI.
                 Handler(Looper.getMainLooper()).postDelayed({
-                    if (!isFinishing && !isDestroyed && hasWindowFocus()) {
+                    if (token == launchToken && cloneLaunchPending && !cloneLaunchPaused &&
+                        !isFinishing && !isDestroyed && hasWindowFocus()) {
+                        cloneLaunchPending = false
                         home()
-                        msg("App did not open", "The virtual engine accepted the launch request for $pkg, but the cloned app did not open. Check Crash log and send the complete log for diagnosis.")
+                        msg(
+                            "App did not open",
+                            "$appLabel launch was accepted, but GEO-Space remained in the foreground. This can indicate a virtual Activity or native-library crash. Open Falcon Menu → Crash log and export diagnostics."
+                        )
                     }
-                }, 6_000)
+                }, 12_000)
             } catch (t: Throwable) {
+                cloneLaunchPending = false
+                cloneLaunchPaused = false
                 App.logThrowable("Launch cloned app failed: $pkg", t)
                 home()
-                msg("Launch error", t.message ?: t.javaClass.name)
+                msg("Launch error", t.cause?.message ?: t.message ?: t.javaClass.name)
             }
-        }, 300)
+        }
     }
 
     private fun appMenu(pkg: String, label: String) {
@@ -485,6 +577,8 @@ class Main : Activity() {
             arrayOf("file", "Screen recording"),
             arrayOf("bubble", "Floating button on/off"),
             arrayOf("log", "Crash log (30 lines)"),
+            arrayOf("chip", "Engine health check"),
+            arrayOf("file", "Export diagnostics"),
             arrayOf("off", "Minimize / Exit")
         )
         m.forEachIndexed { n, row ->
@@ -623,8 +717,69 @@ class Main : Activity() {
                 }
             }
             14 -> msg("Last 30 logs", App.read(File(App.dir, "log.txt")))
+            15 -> engineHealth()
+            16 -> shareDiagnostics()
             else -> moveTaskToBack(true)
         }
+    }
+
+    private fun engineHealth() {
+        val mem = ActivityManager.MemoryInfo()
+        (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(mem)
+        val installed = if (App.engineReady) apps().size.toString() else "unavailable"
+        val state = when {
+            App.engineReady -> "READY"
+            App.engineAttached -> "ATTACHED, NOT READY"
+            else -> "NOT ATTACHED"
+        }
+        val report = buildString {
+            append("Virtual engine: ").append(state).append('\n')
+            append("Engine error: ").append(App.engineError ?: "none").append('\n')
+            append("Android: ").append(Build.VERSION.RELEASE).append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
+            append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
+            append("Virtual apps: ").append(installed).append('\n')
+            append("RAM available: ").append(mem.availMem / 1048576).append(" / ").append(mem.totalMem / 1048576).append(" MB\n")
+            append("Storage used: ").append(used() / 1048576).append(" MB / ").append(sp.getInt("quota", 1024)).append(" MB\n")
+            append("Crash log: ").append(if (File(App.dir, "log.txt").exists()) "available" else "empty")
+        }
+        App.log("Engine health checked: $state")
+        msg("GEO-Space engine health", report)
+    }
+
+    private fun shareDiagnostics() {
+        AlertDialog.Builder(this)
+            .setTitle("Export diagnostics?")
+            .setMessage("The report includes Android/device details, virtual-engine status, installed virtual-app count and local crash logs. Review it before sharing; logs may contain app package names and file paths.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Continue") { _, _ ->
+                try {
+                    val mem = ActivityManager.MemoryInfo()
+                    (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(mem)
+                    val report = buildString {
+                        appendLine("GEO-Space diagnostic report")
+                        appendLine("Generated: ").appendLine(java.util.Date())
+                        appendLine("Package: ").appendLine(packageName)
+                        appendLine("Android: ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+                        appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL}")
+                        appendLine("Engine attached: ${App.engineAttached}")
+                        appendLine("Engine ready: ${App.engineReady}")
+                        appendLine("Engine error: ${App.engineError ?: "none"}")
+                        appendLine("Virtual apps: ${if (App.engineReady) apps().size else "unavailable"}")
+                        appendLine("RAM available: ${mem.availMem / 1048576} / ${mem.totalMem / 1048576} MB")
+                        appendLine("\n--- Local crash log ---\n")
+                        appendLine(App.read(File(App.dir, "log.txt")))
+                    }
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "GEO-Space diagnostics")
+                        putExtra(Intent.EXTRA_TEXT, report)
+                    }
+                    startActivity(Intent.createChooser(send, "Share GEO-Space diagnostics"))
+                } catch (t: Throwable) {
+                    App.logThrowable("Diagnostics export failed", t)
+                    msg("Export failed", t.message ?: t.javaClass.simpleName)
+                }
+            }.show()
     }
 
     private fun shot() {
