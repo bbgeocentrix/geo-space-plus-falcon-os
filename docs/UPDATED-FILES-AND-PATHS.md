@@ -27,3 +27,26 @@ This package preserves the existing repository layout. The Falcon OS artwork sup
 ## Important runtime limitation
 
 BlackBox `launchApk()` does not expose a numeric launch-progress callback. The loading bar is therefore indeterminate and must not be presented as a percentage. The workflow checks source and APK packaging; cloned-app launch, Google Mobile Services and device-specific native Chromium/HttpEngine behaviour still require emulator/physical-device testing and `adb logcat`/tombstone diagnostics.
+
+## Permission and boot-start update (v3.0.2 / versionCode 8)
+
+| File | Path | Change |
+|---|---|---|
+| Main activity | `app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Main.kt` | Startup checks only permissions that are missing from the final merged APK; handles phone/call-log/legacy storage, Android 11+ all-files settings, overlay, notification settings and optional battery exemption. Approved permissions are not requested again. |
+| Boot receiver | `app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/BootReceiver.kt` | Exported only for the protected system boot broadcast; starts the floating menu after reboot only when the user enabled the option and overlay access is still granted. |
+| Recorder | `app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Recorder.kt` | Acquires a time-limited partial wake lock during screen recording and releases it on stop. |
+| Manifest | `app/src/main/AndroidManifest.xml` | Adds notification, wake-lock, boot-completed and battery-optimization declarations plus the receiver. |
+| Preflight | `tools/verify_project.py` | Checks the new receiver and required permissions; guards against adding unused call-log/full-storage permissions. |
+| Permission guide | `docs/PERMISSIONS-AND-BOOT-START.md` | Explains requested, optional and intentionally omitted permissions. |
+
+## BlackBox dependency note
+
+- `.github/workflows/build.yml` fetches the already-integrated, commit-pinned BlackBox engine and `patch.py` copies the host app into `engine/app`. The existing `:Bcore` dependency is retained; no unverified extra BlackBox library was added.
+- `app/src/main/AndroidManifest.xml` declares notification, wake-lock, boot-completed, overlay and battery-optimization access. Phone/call-log and all-files declarations are inherited from the pinned Bcore manifest and are verified at runtime before prompting.
+- `app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Main.kt` requests only missing declared runtime permissions and exposes a permission summary for later review.
+
+## Permission compatibility notes
+
+- `READ_CALL_LOG` is hard-restricted by Android and may not be granted by ordinary sideload installers; Google Play restricts it to eligible default Phone/Assistant handlers. GEO-Space cannot bypass this installer/system restriction.
+- `MANAGE_EXTERNAL_STORAGE` is a special app access granted from Android Settings; the user must choose to allow it.
+- Notification permission prompting on Android 13+ is controlled by Android for this project's targetSdk 28 engine; see the official notification permission guidance.
