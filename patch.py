@@ -1,0 +1,99 @@
+import re,shutil,pathlib,sys
+e=pathlib.Path(sys.argv[1]); J=e/"Bcore/src/main/java/top/niunaijun/blackbox"
+def sub(f,pat,new):
+    s=f.read_text(); s,n=re.subn(pat,lambda m:new,s,count=1,flags=re.S)
+    assert n==1,f"patch failed: {f.name}"; f.write_text(s)
+# privacy: no log uploads, no injected-library hook
+sub(J/"utils/LogSender.java",r"public static String send\(.*",'public static String send(String c, File f, String t) { return null; }\n}\n')
+sub(J/"utils/LogSender.java",r'private static final String API_URL_TEMPLATE = "[^"]*";','')
+sub(J/"BlackBoxCore.java",r"public void sendLogs\(String caption, boolean async, LogSendListener listener\) \{",'public void sendLogs(String caption, boolean async, LogSendListener listener) {\n        if (true) return;')
+sub(J/"app/configuration/ClientConfiguration.java",r'return "-?\d+";','return "";')
+(J/"closecode/Entry.java").write_text("package top.niunaijun.blackbox.closecode;\npublic class Entry { public static void attach() {} }\n")
+
+# --- Multi-split APK support ---
+# 1) After base is installed, ApplicationInfo gets splitSourceDirs from sibling *.apk in app dir
+pmc = J/"core/system/pm/PackageManagerCompat.java"
+s = pmc.read_text()
+# inject split discovery right after ai.sourceDir = sourceDir;
+needle = "        ai.sourceDir = sourceDir;\n        ai.uid = p.mExtras.appId;"
+if needle not in s:
+    # try alternate spacing
+    needle = "ai.sourceDir = sourceDir;\n        ai.uid = p.mExtras.appId;"
+assert needle in s, "PackageManagerCompat anchor missing"
+inject = '''        ai.sourceDir = sourceDir;
+        // GEO-Space: expose split APKs placed next to base.apk (APKS/XAPK multi)
+        try {
+            java.io.File appDir = new java.io.File(sourceDir).getParentFile();
+            if (appDir != null && appDir.isDirectory()) {
+                java.util.ArrayList<String> splits = new java.util.ArrayList<>();
+                java.io.File[] kids = appDir.listFiles();
+                if (kids != null) for (java.io.File kid : kids) {
+                    String nm = kid.getName();
+                    if (kid.isFile() && nm.endsWith(".apk") && !nm.equals("base.apk")
+                            && !kid.getAbsolutePath().equals(sourceDir)) {
+                        splits.add(kid.getAbsolutePath());
+                    }
+                }
+                if (!splits.isEmpty()) {
+                    ai.splitSourceDirs = splits.toArray(new String[0]);
+                    ai.splitPublicSourceDirs = ai.splitSourceDirs;
+                }
+            }
+        } catch (Throwable ignore) {}
+        ai.uid = p.mExtras.appId;'''
+# normalize to exact match used in file
+s = s.replace(
+    "        ai.sourceDir = sourceDir;\n        ai.uid = p.mExtras.appId;",
+    inject, 1)
+pmc.write_text(s)
+assert "splitSourceDirs" in pmc.read_text()
+
+# 2) CopyExecutor: also copy sibling split_*.apk from the source APK's directory into virtual app dir
+ce = J/"core/system/pm/installer/CopyExecutor.java"
+cs = ce.read_text()
+# after setting baseCodePath, copy siblings
+anchor = "                ps.pkg.baseCodePath = newFile.getAbsolutePath();"
+assert anchor in cs, "CopyExecutor anchor missing"
+extra = '''                ps.pkg.baseCodePath = newFile.getAbsolutePath();
+                // GEO-Space: copy split APKs sitting next to the source base
+                try {
+                    java.io.File srcDir = origFile.getParentFile();
+                    java.io.File dstDir = newFile.getParentFile();
+                    if (srcDir != null && dstDir != null && srcDir.isDirectory()) {
+                        java.io.File[] kids = srcDir.listFiles();
+                        if (kids != null) for (java.io.File kid : kids) {
+                            String nm = kid.getName();
+                            if (!kid.isFile() || !nm.endsWith(".apk")) continue;
+                            if (kid.getAbsolutePath().equals(origFile.getAbsolutePath())) continue;
+                            java.io.File out = new java.io.File(dstDir, nm.startsWith("split") ? nm : ("split_" + nm));
+                            if (!out.exists()) FileUtils.copyFile(kid, out);
+                            out.setReadOnly();
+                        }
+                    }
+                } catch (Throwable ignore) {}'''
+cs = cs.replace(anchor, extra, 1)
+ce.write_text(cs)
+assert "split_" in ce.read_text()
+
+# 3) Resources: add split asset paths so resources from config splits load
+# PackageManagerCompat getResources adds only base — add splits too if present
+if "addAssetPath(ps.pkg.baseCodePath)" in pmc.read_text():
+    sub(pmc,
+        r"BRAssetManager\.get\(assets\)\.addAssetPath\(ps\.pkg\.baseCodePath\);",
+        '''BRAssetManager.get(assets).addAssetPath(ps.pkg.baseCodePath);
+            try {
+                java.io.File appDir = new java.io.File(ps.pkg.baseCodePath).getParentFile();
+                if (appDir != null) {
+                    java.io.File[] kids = appDir.listFiles();
+                    if (kids != null) for (java.io.File kid : kids) {
+                        if (kid.isFile() && kid.getName().endsWith(".apk")
+                                && !kid.getAbsolutePath().equals(ps.pkg.baseCodePath)) {
+                            BRAssetManager.get(assets).addAssetPath(kid.getAbsolutePath());
+                        }
+                    }
+                }
+            } catch (Throwable ignore) {}''')
+
+shutil.rmtree(e/"app"); shutil.copytree("app",e/"app")
+assert not any("logs-sender-api" in p.read_text(errors="ignore") for p in e.rglob("*.java"))
+print("patched OK (multi-split enabled)")

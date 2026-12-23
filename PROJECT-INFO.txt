@@ -1,0 +1,28 @@
+GEO-Space + Falcon OS v3.0 — Full project
+=========================================
+Package: bb.geo.dual.space.plus.falcon.os.app
+Languages: Kotlin (host) · Gradle · BlackBox engine (Java/JNI at build time)
+
+geo space/
+├── .github/workflows/build.yml
+├── VERSION.txt
+├── SIGNING.txt
+├── PROJECT-INFO.txt
+├── patch.py
+└── app/
+    ├── build.gradle          (Kotlin plugin + release signing + ABI splits)
+    ├── proguard-rules.pro
+    ├── keystore.properties   (PRIVATE)
+    ├── release.keystore      (PRIVATE PKCS12)
+    ├── debug.jks
+    └── src/main/
+        ├── AndroidManifest.xml
+        ├── kotlin/bb/geo/dual/space/plus/falcon/os/app/
+        │   ├── App.kt
+        │   ├── Main.kt
+        │   ├── GameTools.kt
+        │   ├── Recorder.kt
+        │   └── Bubble.kt
+        └── res/ (drawable, drawable-nodpi logos, xml)
+
+No Java under src/main/java — host is Kotlin only.

@@ -1,0 +1,16 @@
+GEO-Space + Falcon OS
+Version: 3.0 (build 6)
+Package: bb.geo.dual.space.plus.falcon.os.app
+Company: GEOCENTRIX-LK
+Owner: BIG BOSS
+
+Languages
+- Host app: 100% Kotlin (no Java sources)
+- Build: Gradle + Kotlin Android plugin
+- Engine: NewBlackbox/BlackBox (Java/JNI — fetched at CI build)
+
+Version 3.0 highlights
+- Full Kotlin rewrite of App / Main / GameTools / Recorder / Bubble
+- Multi-split APKS/XAPK, storage limit, crash log, game controls
+- Screen record, floating bubble, 5 OS styles, ProGuard, release signing
+- ABI: armeabi-v7a + arm64-v8a + universal (no x86)

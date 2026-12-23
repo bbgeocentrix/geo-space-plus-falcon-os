@@ -1,0 +1,23 @@
+GEO-Space release signing
+=========================
+Keystore:  app/release.keystore  (PKCS12)
+Alias:     geospace
+Algorithm: RSA 2048
+Validity:  ~25 years (until 2051)
+DN:        CN=GEO-Space, OU=GEOCENTRIX-LK, O=GEOCENTRIX-LK, L=Maharagama, ST=Western, C=LK
+
+Passwords: see app/keystore.properties  (store + key same password)
+
+KEEP PRIVATE:
+  - app/release.keystore
+  - app/keystore.properties
+
+Losing the keystore = cannot ship updates with the same signature.
+
+GitHub Actions secrets (recommended for public repos):
+  KEYSTORE_BASE64   = base64 -w0 app/release.keystore
+  KEYSTORE_PASSWORD = (from keystore.properties)
+  KEY_ALIAS         = geospace
+  KEY_PASSWORD      = same as KEYSTORE_PASSWORD
+
+Local build uses keystore.properties automatically.
