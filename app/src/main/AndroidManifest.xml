@@ -41,6 +41,14 @@
     <category android:name="android.intent.category.LAUNCHER"/>
    </intent-filter>
   </activity>
+  <activity
+   android:name=".Panel"
+   android:exported="false"
+   android:launchMode="singleTask"
+   android:taskAffinity="bb.geo.panel"
+   android:excludeFromRecents="true"
+   android:theme="@style/GeoPanel"
+   android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"/>
   <service
    android:name=".Recorder"
    android:exported="false"
