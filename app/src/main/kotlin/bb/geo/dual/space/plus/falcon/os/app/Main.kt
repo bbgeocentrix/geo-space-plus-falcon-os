@@ -1,0 +1,567 @@
+package bb.geo.dual.space.plus.falcon.os.app
+
+import android.app.Activity
+import android.app.ActivityManager
+import android.app.AlertDialog
+import android.app.Dialog
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.content.pm.ResolveInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.View
+import android.view.Window
+import android.view.animation.AlphaAnimation
+import android.widget.EditText
+import android.widget.GridLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.entity.pm.InstallResult
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.util.Collections
+import java.util.zip.ZipFile
+
+/** GEO-Space + Falcon OS host (Kotlin). BlackBox virtual space — no work profile. */
+class Main : Activity() {
+    private val BG = 0xff080808.toInt()
+    private val NEON = 0xff00bfff.toInt()
+    private lateinit var sp: SharedPreferences
+    private var ready = false
+
+    companion object {
+        private val STYLES = arrayOf("Falcon", "Gaming", "Windows-like", "Ubuntu-like", "Apple-like")
+    }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        sp = getSharedPreferences("s", 0)
+        applyPrefs()
+        splash()
+    }
+
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun full() {
+        window.decorView.systemUiVisibility = 5894
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            full()
+            if (ready) home()
+        }
+    }
+
+    private fun applyPrefs() {
+        requestedOrientation = sp.getInt("rot", 10)
+        val perf = sp.getBoolean("perf", false)
+        val p = window.attributes
+        if (perf) window.addFlags(128) else window.clearFlags(128)
+        if (Build.VERSION.SDK_INT >= 24) {
+            try {
+                Window::class.java.getMethod("setSustainedPerformanceMode", Boolean::class.javaPrimitiveType)
+                    .invoke(window, perf)
+            } catch (_: Exception) {
+            }
+        }
+        window.attributes = p
+    }
+
+    private fun text(s: String, size: Float, color: Int) = TextView(this).apply {
+        text = s
+        textSize = size
+        setTextColor(color)
+        gravity = android.view.Gravity.CENTER
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+    }
+
+    private fun glass(): Drawable {
+        val g = GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            intArrayOf(0x404169e1, 0x14ffffff, 0x2000bfff)
+        )
+        g.cornerRadius = dp(if (sp.getInt("style", 0) == 2) 4 else 18).toFloat()
+        g.setStroke(dp(1), NEON)
+        return g
+    }
+
+    private fun column() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(16), dp(16), dp(16))
+        setBackgroundColor(BG)
+    }
+
+    private fun splash() {
+        val l = column().apply { gravity = android.view.Gravity.CENTER }
+        for (r in intArrayOf(R.drawable.geo, R.drawable.falcon)) {
+            l.addView(ImageView(this).apply { setImageResource(r) }, dp(170), dp(170))
+        }
+        val t = text("GEO-Space  •  FALCON OS\nDeveloper: BIG BOSS\nGEOCENTRIX-LK", 17f, -1)
+        l.addView(t)
+        t.startAnimation(AlphaAnimation(1f, 0.35f).apply {
+            duration = 600
+            repeatCount = -1
+            repeatMode = AlphaAnimation.REVERSE
+        })
+        l.addView(ProgressBar(this))
+        setContentView(l)
+        Handler(Looper.getMainLooper()).postDelayed({
+            ready = true
+            home()
+            if (intent.getBooleanExtra("menu", false)) menu()
+        }, 1400)
+    }
+
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        if (i.getBooleanExtra("menu", false)) menu()
+    }
+
+    private fun sizeOf(f: File?): Long {
+        if (f == null) return 0
+        if (f.isFile) return f.length()
+        var n = 0L
+        f.listFiles()?.forEach { x ->
+            try {
+                if (x.canonicalPath == x.absolutePath) n += sizeOf(x)
+            } catch (_: Exception) {
+            }
+        }
+        return n
+    }
+
+    private fun used() = sizeOf(File(applicationInfo.dataDir))
+    private fun limit() = sp.getInt("quota", 1024) * 1048576L
+
+    private fun apps(): List<ApplicationInfo> = try {
+        BlackBoxCore.get().getInstalledApplications(0, 0)
+    } catch (t: Throwable) {
+        App.log("list: $t"); emptyList()
+    }
+
+    private fun home() {
+        val l = column()
+        val st = sp.getInt("style", 0)
+        l.addView(text("FALCON OS", if (st == 1) 32f else 26f, -1))
+        val u = used() / 1048576
+        val q = sp.getInt("quota", 1024)
+        l.addView(text("GEO-Space  •  $u / $q MB", 13f, if (used() > limit()) 0xffff5555.toInt() else NEON))
+        l.addView(button("add", "Add app • App එකක් දාන්න") { add() })
+        val cols = maxOf(3, resources.displayMetrics.widthPixels / dp(if (st == 1) 110 else 88))
+        val g = GridLayout(this).apply { columnCount = cols }
+        val pm = packageManager
+        for (a in apps()) {
+            val pkg = a.packageName
+            var name: CharSequence = pkg
+            var icon: Drawable = getDrawable(R.drawable.apps)!!
+            try {
+                name = a.loadLabel(pm)
+                icon = a.loadIcon(pm)
+            } catch (_: Throwable) {
+            }
+            val label = name.toString()
+            val cell = text(label, 11f, NEON).apply {
+                maxLines = 2
+                icon.setBounds(0, 0, dp(48), dp(48))
+                setCompoundDrawables(null, icon, null, null)
+                setOnClickListener { launch(pkg) }
+                setOnLongClickListener { appMenu(pkg, label); true }
+            }
+            g.addView(cell, (resources.displayMetrics.widthPixels - dp(32)) / cols, dp(96))
+        }
+        l.addView(ScrollView(this).apply { addView(g) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        l.addView(
+            button("bubble", "Falcon Menu") { menu() },
+            LinearLayout.LayoutParams(if (st == 4) -2 else -1, dp(56))
+        )
+        setContentView(l)
+    }
+
+    private fun launch(pkg: String) {
+        if (used() > limit()) {
+            msg("Storage limit", "Over the limit. Remove an app or raise it.\nසීමාව ඉක්මවා ඇත.")
+            return
+        }
+        try {
+            if (!BlackBoxCore.get().launchApk(pkg, 0)) msg("Launch failed", pkg)
+        } catch (t: Throwable) {
+            App.log("launch $pkg: $t"); msg("Launch failed", "$t")
+        }
+    }
+
+    private fun appMenu(pkg: String, label: String) {
+        val on = GameTools.enabled(pkg)
+        pick(
+            label,
+            arrayOf(
+                "Game controls: " + if (on) "ON → turn off" else "OFF → turn on",
+                "Force stop",
+                "Remove"
+            )
+        ) { w ->
+            try {
+                when (w) {
+                    0 -> {
+                        if (on) GameTools.cfg(pkg, "on").delete()
+                        else App.write(GameTools.cfg(pkg, "on"), "1")
+                        BlackBoxCore.get().stopPackage(pkg, 0)
+                    }
+                    1 -> BlackBoxCore.get().stopPackage(pkg, 0)
+                    else -> {
+                        BlackBoxCore.get().uninstallPackageAsUser(pkg, 0)
+                        home()
+                    }
+                }
+            } catch (t: Throwable) {
+                App.log("$t"); home()
+            }
+        }
+    }
+
+    private fun add() {
+        pick("Add app", arrayOf("Clone installed app", "APK / APKS / XAPK file")) { w ->
+            if (w == 0) installed() else startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), 2
+            )
+        }
+    }
+
+    private fun installed() {
+        val pm = packageManager
+        val list = pm.queryIntentActivities(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
+        ).filter { it.activityInfo.packageName != packageName }.toMutableList()
+        Collections.sort(list, ResolveInfo.DisplayNameComparator(pm))
+        val names = Array(list.size) { list[it].loadLabel(pm).toString() }
+        pick("Clone app", names) { w ->
+            val a = list[w].activityInfo.applicationInfo
+            var need = File(a.sourceDir).length()
+            a.splitSourceDirs?.forEach { need += File(it).length() }
+            if (fits(need)) work { BlackBoxCore.get().installPackageAsUser(a.packageName, 0) }
+        }
+    }
+
+    private fun fits(n: Long): Boolean {
+        if (used() + n <= limit()) return true
+        msg("Storage limit", "Not enough room. Raise the limit in Storage.")
+        return false
+    }
+
+    private fun work(job: () -> InstallResult) {
+        Toast.makeText(this, "Installing… ⏳", Toast.LENGTH_SHORT).show()
+        Thread {
+            val out = try {
+                val r = job()
+                if (r.success) "Installed ✅" else "Failed ❌ ${r.msg}"
+            } catch (t: Throwable) {
+                "Failed ❌ ${t.message}"
+            }
+            App.log(out)
+            runOnUiThread {
+                Toast.makeText(this, out, Toast.LENGTH_LONG).show()
+                home()
+            }
+        }.start()
+    }
+
+    private fun copy(input: InputStream, f: File) {
+        FileOutputStream(f).use { o ->
+            val b = ByteArray(65536)
+            while (true) {
+                val n = input.read(b)
+                if (n <= 0) break
+                o.write(b, 0, n)
+            }
+        }
+    }
+
+    private fun deleteTree(f: File?) {
+        if (f == null || !f.exists()) return
+        if (f.isDirectory) f.listFiles()?.forEach { deleteTree(it) }
+        f.delete()
+    }
+
+    private fun importFile(u: Uri) {
+        work {
+            val pkg = File(cacheDir, "in.pkg")
+            val dir = File(cacheDir, "split_in")
+            deleteTree(dir)
+            dir.mkdirs()
+            try {
+                contentResolver.openInputStream(u)!!.use { copy(it, pkg) }
+                val apks = mutableListOf<File>()
+                try {
+                    ZipFile(pkg).use { z ->
+                        val isZipApk = z.getEntry("AndroidManifest.xml") != null
+                        if (isZipApk) apks.add(pkg)
+                        else {
+                            for (e in Collections.list(z.entries())) {
+                                val n = e.name
+                                if (n.endsWith(".apk") && !n.contains("../")) {
+                                    val out = File(dir, File(n).name)
+                                    z.getInputStream(e).use { copy(it, out) }
+                                    apks.add(out)
+                                }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    apks.clear(); apks.add(pkg)
+                }
+                if (apks.isEmpty()) throw java.io.IOException("No APK found in package")
+                var base: File? = apks.firstOrNull { it.name.equals("base.apk", true) }
+                if (base == null) base = apks.firstOrNull {
+                    packageManager.getPackageArchiveInfo(it.absolutePath, 0) != null
+                }
+                if (base == null) base = apks[0]
+                val total = apks.sumOf { it.length() }
+                if (used() + total > limit()) throw java.io.IOException("Storage limit reached")
+                val r = BlackBoxCore.get().installPackageAsUser(base, 0)
+                if (!r.success) return@work r
+                if (apks.size > 1 && r.packageName != null) {
+                    val vdir = File(cacheDir.parentFile, "blackbox/data/app/${r.packageName}")
+                    vdir.mkdirs()
+                    for (a in apks) {
+                        if (a == base) continue
+                        val name = if (a.name.lowercase().startsWith("split")) a.name else "split_${a.name}"
+                        val dest = File(vdir, name)
+                        try {
+                            FileInputStream(a).use { copy(it, dest) }
+                            dest.setReadOnly()
+                        } catch (e: Exception) {
+                            App.log("split copy $e")
+                        }
+                    }
+                }
+                r
+            } finally {
+                pkg.delete()
+                deleteTree(dir)
+            }
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (resultCode != RESULT_OK || data == null) return
+        when (requestCode) {
+            2 -> data.data?.let { importFile(it) }
+            3 -> {
+                val i = Intent(this, Recorder::class.java)
+                    .putExtra("code", resultCode)
+                    .putExtra("data", data)
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+                moveTaskToBack(true)
+            }
+        }
+    }
+
+    private fun button(icon: String, label: String, action: () -> Unit): TextView {
+        val t = text(label, 13f, NEON).apply {
+            background = glass()
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        val id = resources.getIdentifier(icon, "drawable", packageName)
+        if (id != 0) {
+            val d = getDrawable(id)!!
+            d.setBounds(0, 0, dp(24), dp(24))
+            t.setCompoundDrawables(d, null, null, null)
+            t.compoundDrawablePadding = dp(10)
+        }
+        t.setOnClickListener { v ->
+            v.animate().scaleX(0.95f).scaleY(0.95f).setDuration(60).withEndAction { action() }
+        }
+        return t
+    }
+
+    private fun pick(title: String, items: Array<String>, onPick: (Int) -> Unit) {
+        AlertDialog.Builder(this).setTitle(title).setItems(items) { _, w -> onPick(w) }.show()
+    }
+
+    private fun msg(t: String, m: String) {
+        AlertDialog.Builder(this).setTitle(t).setMessage(m).setPositiveButton("OK", null).show()
+    }
+
+    private fun go(action: String) {
+        try {
+            startActivity(Intent(action))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Not available on this device", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun menu() {
+        val d = Dialog(this, android.R.style.Theme_Material_NoActionBar)
+        val box = column()
+        box.addView(text("FALCON CONTROL CENTER", 20f, -1))
+        val m = arrayOf(
+            arrayOf("apps", "Clone installed app"),
+            arrayOf("file", "Import APK / APKS / XAPK"),
+            arrayOf("google", "Google / Huawei services"),
+            arrayOf("style", "OS style (5 layouts)"),
+            arrayOf("bolt", "Performance / Eco"),
+            arrayOf("rotate", "Orientation"),
+            arrayOf("sound", "Volume & mute"),
+            arrayOf("disk", "Storage limit"),
+            arrayOf("net", "Wi-Fi • Data • VPN • DNS"),
+            arrayOf("gear", "Device settings"),
+            arrayOf("chip", "Task & memory info"),
+            arrayOf("shot", "Screenshot"),
+            arrayOf("file", "Screen recording"),
+            arrayOf("bubble", "Floating button on/off"),
+            arrayOf("log", "Crash log (30 lines)"),
+            arrayOf("off", "Minimize / Exit")
+        )
+        m.forEachIndexed { n, row ->
+            val v = button(row[0], row[1]) {
+                d.dismiss()
+                act(n)
+            }
+            box.addView(v, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
+        }
+        val s = ScrollView(this).apply {
+            setBackgroundColor(BG)
+            addView(box)
+        }
+        d.setContentView(s)
+        d.window?.decorView?.systemUiVisibility = 5894
+        d.show()
+    }
+
+    private fun act(n: Int) {
+        when (n) {
+            0 -> installed()
+            1 -> startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), 2
+            )
+            2 -> work { BlackBoxCore.get().installGms(0) }
+            3 -> pick("OS style", STYLES) { w ->
+                sp.edit().putInt("style", w).commit()
+                home()
+            }
+            4 -> pick("Mode", arrayOf("Performance (screen on, sustained)", "Eco / Normal")) { w ->
+                sp.edit().putBoolean("perf", w == 0).commit()
+                applyPrefs()
+            }
+            5 -> pick("Orientation", arrayOf("Auto", "Sensor", "Portrait", "Landscape")) { w ->
+                sp.edit().putInt("rot", intArrayOf(-1, 10, 1, 0)[w]).commit()
+                applyPrefs()
+            }
+            6 -> {
+                val a = getSystemService(AUDIO_SERVICE) as AudioManager
+                pick("Media volume", arrayOf("Volume slider", "Mute", "Unmute")) { w ->
+                    a.adjustStreamVolume(3, if (w == 0) 0 else if (w == 1) -100 else 100, 1)
+                }
+            }
+            7 -> pick("Storage limit", arrayOf("500 MB", "1 GB (default)", "2 GB", "4 GB", "Custom")) { w ->
+                if (w < 4) {
+                    sp.edit().putInt("quota", intArrayOf(500, 1024, 2048, 4096)[w]).commit()
+                    home()
+                    return@pick
+                }
+                val e = EditText(this).apply {
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                    hint = "MB"
+                }
+                AlertDialog.Builder(this).setTitle("Custom MB").setView(e)
+                    .setPositiveButton("OK") { _, _ ->
+                        try {
+                            sp.edit().putInt("quota", e.text.toString().toInt()).commit()
+                            home()
+                        } catch (_: Exception) {
+                        }
+                    }.show()
+            }
+            8 -> pick(
+                "Network",
+                arrayOf("Wi-Fi", "Mobile data", "VPN", "Private DNS / Network", "Location")
+            ) { w ->
+                go(
+                    arrayOf(
+                        Settings.ACTION_WIFI_SETTINGS,
+                        Settings.ACTION_DATA_ROAMING_SETTINGS,
+                        "android.settings.VPN_SETTINGS",
+                        Settings.ACTION_WIRELESS_SETTINGS,
+                        Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                    )[w]
+                )
+            }
+            9 -> go(Settings.ACTION_SETTINGS)
+            10 -> {
+                val mem = ActivityManager.MemoryInfo()
+                (getSystemService(ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(mem)
+                msg(
+                    "System",
+                    "RAM free: ${mem.availMem / 1048576} / ${mem.totalMem / 1048576} MB\n" +
+                        "Android ${Build.VERSION.RELEASE} • ${Build.MODEL}\n" +
+                        "Space apps: ${apps().size}\n" +
+                        "Long-press an app for Game controls / stop / remove."
+                )
+            }
+            11 -> shot()
+            12 -> {
+                if (Recorder.running) {
+                    stopService(Intent(this, Recorder::class.java))
+                    Toast.makeText(this, "Recording stopped", Toast.LENGTH_SHORT).show()
+                } else {
+                    val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                    startActivityForResult(mpm.createScreenCaptureIntent(), 3)
+                }
+            }
+            13 -> {
+                if (!Settings.canDrawOverlays(this)) {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                } else {
+                    val i = Intent(this, Bubble::class.java)
+                    if (!stopService(i)) startService(i)
+                }
+            }
+            14 -> msg("Last 30 logs", App.read(File(App.dir, "log.txt")))
+            else -> moveTaskToBack(true)
+        }
+    }
+
+    private fun shot() {
+        Handler(Looper.getMainLooper()).postDelayed({
+            val v = window.decorView
+            val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
+            v.draw(Canvas(b))
+            try {
+                val f = File(getExternalFilesDir("Pictures"), "falcon-${System.currentTimeMillis()}.png")
+                FileOutputStream(f).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                msg("Saved", f.path)
+            } catch (e: Exception) {
+                App.log("shot $e")
+            }
+        }, 400)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        // block accidental exit of virtual host
+    }
+}
