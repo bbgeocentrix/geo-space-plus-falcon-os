@@ -42,7 +42,7 @@ object AppTools {
         var n = 0L
         f.listFiles()?.forEach { x ->
             try {
-                if (x.canonicalPath == x.absolutePath) n += sizeOf(x)
+                if (x.canonicalPath == File(f.canonicalFile, x.name).path) n += sizeOf(x)
             } catch (_: Exception) {
             }
         }
@@ -114,6 +114,23 @@ object AppTools {
             return BlackBoxCore.get().installPackageAsUser(File(tmp, "base.apk"), target)
         } finally {
             tmp.deleteRecursively()
+        }
+    }
+
+    private fun cacheDirs(a: VApp) =
+        listOf(BEnvironment.getDataDir(a.pkg, a.userId), BEnvironment.getExternalDataDir(a.pkg, a.userId))
+            .flatMap { listOf(File(it, "cache"), File(it, "code_cache")) }
+
+    fun cacheSize(a: VApp): Long = cacheDirs(a).sumOf { sizeOf(it) }
+
+    /** Stops the clone and removes cache files only; logins and data stay. */
+    fun clearCache(a: VApp) {
+        try {
+            BlackBoxCore.get().stopPackage(a.pkg, a.userId)
+            cacheDirs(a).forEach { d -> d.listFiles()?.forEach { it.deleteRecursively() } }
+            repairIfStale(a)
+        } catch (t: Throwable) {
+            App.logThrowable("Clear cache failed: ${a.pkg}", t)
         }
     }
 

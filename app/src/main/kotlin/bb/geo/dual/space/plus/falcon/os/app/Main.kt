@@ -80,7 +80,7 @@ class Main : Activity() {
         if (intent.action == OPEN) {
             ready = true
             home()
-            openShortcut(intent)
+            Lock.gate(this) { openShortcut(intent) }
         } else splash()
     }
 
@@ -174,7 +174,7 @@ class Main : Activity() {
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         setIntent(i)
-        if (i.action == OPEN) openShortcut(i) else if (i.getBooleanExtra("menu", false)) menu()
+        if (i.action == OPEN) Lock.gate(this) { openShortcut(i) } else if (i.getBooleanExtra("menu", false)) menu()
     }
 
     private fun openShortcut(i: Intent) {
@@ -189,8 +189,14 @@ class Main : Activity() {
         super.onPause()
     }
 
+    override fun onStop() {
+        super.onStop()
+        Lock.left()
+    }
+
     override fun onResume() {
         super.onResume()
+        Lock.gate(this)
         if (permissionSettingsReturnPending && permissionFlowActive) {
             permissionSettingsReturnPending = false
             Handler(Looper.getMainLooper()).post { advanceStartupAccessFlow() }
@@ -207,7 +213,7 @@ class Main : Activity() {
         }
     }
 
-    private fun limit() = sp.getInt("quota", 1024) * 1048576L
+    private fun limit() = sp.getInt("quota", 65536) * 1048576L
 
     // ---------- names, icons ----------
     private fun label(a: VApp): String {
@@ -296,7 +302,7 @@ class Main : Activity() {
     private fun home() {
         val l = column()
         l.addView(text("FALCON OS", if (sp.getInt("style", 0) == 1) 32f else 26f, -1))
-        val q = sp.getInt("quota", 1024)
+        val q = sp.getInt("quota", 65536)
         val status = text("GEO-Space  •  ${used / 1048576} / $q MB", 13f, if (used > limit()) 0xffff5555.toInt() else NEON)
         l.addView(status)
         val holder = ScrollView(this).apply { isFillViewport = true }
@@ -352,6 +358,11 @@ class Main : Activity() {
             msg("Storage limit", "Over the limit. Remove an app or raise the limit.")
             return
         }
+        val phoneApp = try { packageManager.getApplicationInfo(a.pkg, 0) } catch (_: Exception) { null }
+        if (android.os.Process.is64Bit() && phoneApp?.nativeLibraryDir?.endsWith("/arm") == true) {
+            msg("32-bit app", "${label(a)} has only 32-bit code, so it cannot run on this 64-bit phone build.")
+            return
+        }
         if (cloneLaunchPending) return
         cloneLaunchPending = true
         cloneLaunchPaused = false
@@ -359,7 +370,7 @@ class Main : Activity() {
         val name = label(a)
         val status = text("Preparing…", 13f, NEON)
         val mode = Engines.mode(sp, a.key)
-        val info = "${a.pkg}\nSpace ${a.userId + 1}  •  ${Engines.MODES[mode]}\nFalcon OS 3.2.0  •  GEOCENTRIX-LK"
+        val info = "${a.pkg}\nSpace ${a.userId + 1}  •  ${Engines.MODES[mode]}\nFalcon OS 3.5.0  •  GEOCENTRIX-LK"
         setContentView(loadingScreen(name, info, status))
 
         fun fail(title: String, detail: String) {
@@ -426,7 +437,7 @@ class Main : Activity() {
             "Open", "App info (storage, data, CPU, RAM)", "Add home screen shortcut", "Rename",
             "Change icon", "Reset name and icon", "Clone to another space",
             "Game controls: " + if (GameTools.enabled(a.pkg)) "ON" else "OFF",
-            "Force stop", "Clear data", "Remove", "Engine / launch mode"
+            "Force stop", "Clear data", "Remove", "Engine / launch mode", "Clear crash + cache"
         )
         pick(name, items) { w ->
             try {
@@ -465,6 +476,10 @@ class Main : Activity() {
                             sp.edit().putInt("mode_${a.key}", m).apply()
                             dlg.dismiss()
                         }.setNeutralButton("Engine list") { _, _ -> engineList() }.show()
+                    12 -> Thread {
+                        AppTools.clearCache(a)
+                        runOnUiThread { Toast.makeText(this, "Cleared", Toast.LENGTH_SHORT).show() }
+                    }.start()
                     else -> confirm("Remove $name from Space ${a.userId + 1}?") {
                         BlackBoxCore.get().uninstallPackageAsUser(a.pkg, a.userId)
                         sp.edit().remove("name_${a.key}").apply()
@@ -485,7 +500,7 @@ class Main : Activity() {
             val report = try {
                 val mb = { n: Long -> "%.1f MB".format(n / 1048576.0) }
                 "Package: ${a.pkg}\nSpace: ${a.userId + 1}\n" +
-                    "App files: ${mb(AppTools.codeSize(a))}\nData: ${mb(AppTools.dataSize(a))}\n" +
+                    "App files: ${mb(AppTools.codeSize(a))}\nData: ${mb(AppTools.dataSize(a))}\nCache: ${mb(AppTools.cacheSize(a))}\n" +
                     "Shared / OBB: ${mb(AppTools.externalSize(a))}\n${AppTools.usage(a.pkg)}"
             } catch (t: Throwable) {
                 App.logThrowable("App info failed", t)
@@ -723,6 +738,8 @@ class Main : Activity() {
             Triple("chip", "Engine list", { engineList() }),
             Triple("log", "Crash log", { msg("Last 30 lines", App.read(File(App.dir, "log.txt"))) }),
             Triple("file", "Export report", { shareDiagnostics() }),
+            Triple("gear", "App lock", { Lock.setup(this) }),
+            Triple("gear", "About", { msg("GEO Space", "Falcon OS\nVersion 3.5.0\nGEOCENTRIX-LK\nOwner: BIG BOSS\nEngine: NewBlackbox") }),
             Triple("off", "Stop all apps", { stopAll() }),
             Triple("off", "Minimize", { moveTaskToBack(true); Unit })
         )
@@ -788,6 +805,12 @@ class Main : Activity() {
                 }
                 if (found.isEmpty()) {
                     msg("Not on this phone", "These services are copied from your phone. Install them on the phone first, then try again.")
+                    return@chooseSpace
+                }
+                val gms = BlackBoxCore::class.java.methods.firstOrNull { it.name == "installGms" && it.parameterTypes.size == 1 }
+                if (w == 0 && gms != null) {
+                    val all: () -> InstallResult = { gms.invoke(BlackBoxCore.get(), space) as InstallResult }
+                    batch("Store services", listOf("Google services" to all))
                     return@chooseSpace
                 }
                 batch("Store services", found.map { p ->
@@ -1211,7 +1234,7 @@ class Main : Activity() {
             append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
             append("Virtual apps: ").append(installed).append('\n')
             append("RAM available: ").append(mem.availMem / 1048576).append(" / ").append(mem.totalMem / 1048576).append(" MB\n")
-            append("Storage used: ").append(used / 1048576).append(" MB / ").append(sp.getInt("quota", 1024)).append(" MB\n")
+            append("Storage used: ").append(used / 1048576).append(" MB / ").append(sp.getInt("quota", 65536)).append(" MB\n")
             append("Crash log: ").append(if (File(App.dir, "log.txt").exists()) "available" else "empty")
         }
         App.log("Engine health checked: $state")
