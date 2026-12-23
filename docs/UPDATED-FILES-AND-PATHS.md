@@ -1,15 +1,14 @@
-# Updated files (v3.8.2)
+# Updated files and paths (all changes, v3.8.1 to v3.10.0)
 
-- `patch.py` — fix net::ERR_CACHE_MISS: cloned apps now pass the internet permission check
-- `app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/App.kt` — "Web page fix" switch now works
-
-## v3.8.1
-
-K/ = app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/
-
-- `K/Bubble.kt` — fix crash: floating button service now calls startForeground()
-- `K/Main.kt` — Export report reads the real log (log.txt); clearer 32-bit message; mute no longer crashes under Do Not Disturb
-- `app/build.gradle` — builds armeabi-v7a, arm64-v8a and universal APKs; versionCode 17, versionName 3.8.1
-- `VERSION.txt`, this file
-
-Not compiled or device-tested.
+| File | Changes |
+|---|---|
+| `patch.py` | Web page ERR_CACHE_MISS fix; FALCON-Os notification |
+| `app/build.gradle` | 32-bit, 64-bit and universal APKs; version 3.10.0 (20) |
+| `app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/App.kt` | Web page fix switch works |
+| `app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Main.kt` | Search, live date/time, setup guide, engine screen, device info, kill/clear actions, split import, faster start |
+| `app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Bubble.kt` | Crash fix; status, macro, cache, kill all, all settings list |
+| `app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/AppTools.kt` | Kill all, clear all cache/data, status |
+| `app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Importer.kt` | Split APK sets; clearer errors |
+| `app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Engines.kt` | Unused engine catalog removed |
+| `VERSION.txt` | 3.10.0 |
+| `docs/UPDATED-FILES-AND-PATHS.md` | This list |
