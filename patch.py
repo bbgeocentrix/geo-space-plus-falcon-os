@@ -158,6 +158,15 @@ sub(iam, r'@ProxyMethod\("checkUriPermission"\)', '''@ProxyMethod("checkPermissi
 
     @ProxyMethod("checkUriPermission")''')
 
+# 7) Falcon-Os branding for the engine's service notification
+daemon = J/"core/system/DaemonService.java"
+for old, new in (('.setContentTitle("BlackBox Core")', '.setContentTitle("FALCON-Os")'),
+                 ('.setContentText("Core services are running")', '.setContentText("Falcon-Os Are Running")'),
+                 ('"BlackBox Daemon Service"', '"Falcon-Os Service"'),
+                 ('"Keeps BlackBox core services running"', '"Keeps Falcon-Os running"')):
+    sub(daemon, re.escape(old), new)
+sub(J/"core/system/permission/XiaomiPermissionManager.java", '"BlackBox Core"', '"FALCON-Os"')
+
 shutil.rmtree(e/"app"); shutil.copytree("app",e/"app")
 # Android resource merger accepts values resources only as .xml files.
 # Rename a mis-suffixed but well-formed XML resource without discarding it.
