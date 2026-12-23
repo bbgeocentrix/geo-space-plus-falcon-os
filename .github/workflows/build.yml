@@ -138,30 +138,61 @@ jobs:
           # Release = minifyEnabled true + proguard-rules.pro
           ./gradlew :app:assembleRelease --stacktrace --no-daemon 2>&1 | tee ../gradle-build.log
 
-      - name: Collect & rename APKs
+      - name: Collect & validate APKs
+        shell: bash
         run: |
+          set -Eeuo pipefail
+          rm -rf dist
           mkdir -p dist
-          # Typical outputs with splits.abi (release):
-          #   app-armeabi-v7a-release.apk
-          #   app-arm64-v8a-release.apk
-          #   app-universal-release.apk
-          shopt -s nullglob
-          for f in engine/app/build/outputs/apk/release/*.apk; do
+
+          mapfile -t candidates < <(find engine/app/build/outputs/apk -type f -name '*.apk' -print 2>/dev/null | sort)
+          if (( ${#candidates[@]} == 0 )); then
+            echo "ERROR: Gradle produced no APK files. Build output tree follows:"
+            find engine/app/build/outputs -maxdepth 6 -type f -printf '%p (%s bytes)\n' 2>/dev/null || true
+            exit 1
+          fi
+
+          valid=()
+          for f in "${candidates[@]}"; do
+            echo "Inspecting Gradle output: $f ($(stat -c%s "$f") bytes)"
+            if unzip -tq "$f" >/dev/null 2>&1 && unzip -Z1 "$f" | grep -Fxq 'AndroidManifest.xml'; then
+              valid+=("$f")
+            else
+              echo "WARNING: Ignoring invalid/non-APK Gradle output: $f"
+              file "$f" || true
+              xxd -l 32 "$f" || true
+            fi
+          done
+
+          if (( ${#valid[@]} == 0 )); then
+            echo "ERROR: No valid APK (ZIP containing AndroidManifest.xml) was produced."
+            exit 1
+          fi
+
+          # Prefer an explicitly universal APK; otherwise use the first valid
+          # APK produced by this build and label it accurately as the base APK.
+          chosen=""
+          for f in "${valid[@]}"; do
+            if [[ "$(basename "$f")" == *universal* ]]; then chosen="$f"; break; fi
+          done
+          [[ -n "$chosen" ]] || chosen="${valid[0]}"
+          cp -f "$chosen" "dist/GEO-Space-v${{ steps.ver.outputs.version_name }}-universal.apk"
+
+          # Preserve any other valid ABI APKs with stable names.
+          for f in "${valid[@]}"; do
+            [[ "$f" == "$chosen" ]] && continue
             base=$(basename "$f")
             case "$base" in
               *arm64*)   cp -f "$f" "dist/GEO-Space-v${{ steps.ver.outputs.version_name }}-arm64-v8a.apk" ;;
               *armeabi*) cp -f "$f" "dist/GEO-Space-v${{ steps.ver.outputs.version_name }}-armeabi-v7a.apk" ;;
-              *universal*) cp -f "$f" "dist/GEO-Space-v${{ steps.ver.outputs.version_name }}-universal.apk" ;;
-              *)         cp -f "$f" "dist/GEO-Space-v${{ steps.ver.outputs.version_name }}-${base}" ;;
+              *x86*|*universal*) ;;
+              *) echo "INFO: Additional APK retained only in build output: $f" ;;
             esac
           done
-          if [ -z "$(ls -A dist 2>/dev/null)" ]; then
-            f=$(ls engine/app/build/outputs/apk/release/*.apk engine/app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
-            cp -f "$f" "dist/GEO-Space-v${{ steps.ver.outputs.version_name }}-universal.apk"
-          fi
-          ls -lah dist/
-          rm -f dist/*x86* dist/*x86_64* || true
 
+          echo "Collected APK files:"
+          ls -lah dist/
+          unzip -tq "dist/GEO-Space-v${{ steps.ver.outputs.version_name }}-universal.apk"
       - name: Package APKS and XAPK
         run: |
           python3 - <<'PYCODE'
