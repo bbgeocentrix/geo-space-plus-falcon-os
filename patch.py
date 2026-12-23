@@ -147,13 +147,17 @@ if values.exists():
             raise SystemExit(f"Cannot rename {resource}: {target} already exists")
         resource.rename(target)
 assert not any("logs-sender-api" in p.read_text(errors="ignore") for p in e.rglob("*.java"))
-# x86 / x86_64 for the single universal APK
+# Native Dobby prebuilts in this engine exist for ARM ABIs only.
+# Do not add x86/x86_64: Android.mk references Dobby/<abi>/libdobby.a,
+# and the x86 prebuilts are absent from the repository.
 for f in list((e/"Bcore").rglob("*.gradle*"))+list((e/"Bcore").rglob("Application.mk")):
-    out=[]
-    for l in f.read_text().split("\n"):
-        if ("abiFilters" in l or "APP_ABI" in l) and "x86" not in l:
-            if "APP_ABI" in l: l=l.rstrip()+" x86 x86_64"
-            else: l=re.sub(r"""(['"])armeabi-v7a\1""",lambda m:"{0}armeabi-v7a{0}, {0}x86{0}, {0}x86_64{0}".format(m[1]),l)
-        out.append(l)
-    f.write_text("\n".join(out))
-print("patched OK (multi-split enabled)")
+    lines=[]
+    for line in f.read_text().split("\n"):
+        if "abiFilters" in line:
+            line=re.sub(r",?\s*['\"]x86_64['\"]", "", line)
+            line=re.sub(r",?\s*['\"]x86['\"]", "", line)
+        if "APP_ABI" in line:
+            line=re.sub(r"\s+x86_64?\b", "", line)
+        lines.append(line)
+    f.write_text("\n".join(lines))
+print("patched OK (ARM-only native ABIs: arm64-v8a, armeabi-v7a; multi-split enabled)")

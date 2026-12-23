@@ -1,4 +1,4 @@
-GEO-Space + Falcon OS v3.2.0
+GEO-Space + Falcon OS v3.5.0
 ============================
 Package: bb.geo.dual.space.plus.falcon.os.app
 Languages: Kotlin (host), Gradle, Python (patch/tools), BlackBox engine (Java/JNI, fetched at build)

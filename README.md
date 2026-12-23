@@ -20,3 +20,8 @@ See [`docs/UPDATED-FILES-AND-PATHS.md`](docs/UPDATED-FILES-AND-PATHS.md) for the
 ## V5 APK output handling
 
 The GitHub Actions workflow validates Gradle APK outputs before copying them into `dist/`. It will fail early with the original ZIP diagnostics if Gradle did not produce a valid APK. See `docs/APK-OUTPUT-FIX-V5.md`.
+
+
+## Build workflow diagnostics (V6)
+
+The GitHub Actions Gradle pipeline uses Bash `pipefail` so a failed Gradle process cannot be hidden by `tee`. If the build fails, inspect the **Build release APK** step and download the `gradle-build-log` artifact for the full stack trace. APK signature verification remains mandatory. See `docs/BUILD-WORKFLOW-FIX-V6.md`.

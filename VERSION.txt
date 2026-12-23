@@ -9,3 +9,6 @@ New in 3.5.0
 - http pages allowed, for cloned browsers.
 - Google services install uses the engine's own installer when it has one.
 - Clear message for 32-bit-only apps.
+
+Build pipeline update (V7)
+- Native build restricted to ARM ABIs because the fetched Dobby engine has no x86/x86_64 libdobby.a prebuilts.
