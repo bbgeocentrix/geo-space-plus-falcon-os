@@ -871,17 +871,13 @@ class Main : Activity() {
         // or APK / APKS / XAPK import — no Play Store dependency.
         msg(
             "Play Store removed",
-            "GEO-Space does not use Google Play.
+            """GEO-Space does not use Google Play.
 
-" +
-                "Install clones from:
-" +
-                "• Menu → Clone apps (device packages)
-" +
-                "• Import APK / APKS / XAPK / APKM
+Install clones from:
+• Menu → Clone apps (device packages)
+• Import APK / APKS / XAPK / APKM
 
-" +
-                "Optional HMS packages can still be cloned if already on the device."
+Optional HMS packages can still be cloned if already on the device."""
         )
     }
 
