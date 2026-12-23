@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# GEO-Space APK verifier v4: never hide apksigner/aapt diagnostics.
+# GEO-Space APK verifier v5: never hide apksigner/aapt diagnostics.
 set -Eeuo pipefail
 
 DIST="${1:-dist}"
@@ -42,8 +42,16 @@ for apk in "${files[@]}"; do
   [[ -s "$apk" ]] || fail "APK is empty or missing: $apk"
 
   echo "[1/3] Checking ZIP/APK container..."
-  if ! unzip -tq "$apk" >/dev/null 2>&1; then
+  if ! container_output="$(unzip -t "$apk" 2>&1)"; then
+    printf '%s\n' "$container_output" | tee -a "$report" >&2
+    echo "File identification:" >&2
+    file "$apk" >&2 || true
+    echo "First 32 bytes:" >&2
+    od -An -tx1 -N32 "$apk" >&2 || true
     fail "APK is not a valid ZIP/APK container: $apk"
+  fi
+  if ! unzip -Z1 "$apk" | grep -Fxq 'AndroidManifest.xml'; then
+    fail "ZIP is readable but AndroidManifest.xml is missing: $apk"
   fi
 
   echo "[2/3] Verifying APK signature with apksigner..."
