@@ -52,6 +52,12 @@ jobs:
           git checkout FETCH_HEAD
           cd ..
           python3 patch.py engine
+          echo "Checking native ABI configuration (ARM only; Dobby x86 prebuilts are not present)..."
+          if grep -RInE "x86_64|['\"]x86['\"]" engine/Bcore --include='*.gradle' --include='*.gradle.kts' --include='Application.mk'; then
+            echo "ERROR: Unsupported x86 ABI remains enabled in Bcore native build configuration."
+            exit 1
+          fi
+          echo "Native ABI configuration check passed."
 
       - name: Setup release keystore
         env:
