@@ -52,12 +52,6 @@ jobs:
           git checkout FETCH_HEAD
           cd ..
           python3 patch.py engine
-          echo "Checking native ABI configuration (ARM only; Dobby x86 prebuilts are not present)..."
-          if grep -RInE "x86_64|['\"]x86['\"]" engine/Bcore --include='*.gradle' --include='*.gradle.kts' --include='Application.mk'; then
-            echo "ERROR: Unsupported x86 ABI remains enabled in Bcore native build configuration."
-            exit 1
-          fi
-          echo "Native ABI configuration check passed."
 
       - name: Setup release keystore
         env:
@@ -153,79 +147,27 @@ jobs:
           echo "Gradle release task completed successfully. APK outputs:"
           find engine/app/build/outputs -type f -maxdepth 8 -printf '%p (%s bytes)\n' 2>/dev/null || true
 
-      - name: Collect & validate APKs
+      - name: Collect one APK with all four ABIs
         shell: bash
         run: |
           set -Eeuo pipefail
           rm -rf dist
           mkdir -p dist
-
-          mapfile -t candidates < <(find engine/app/build/outputs/apk -type f -name '*.apk' -print 2>/dev/null | sort)
-          if (( ${#candidates[@]} == 0 )); then
-            echo "ERROR: The release task completed but no APK was found in engine/app/build/outputs/apk."
-            echo "Complete Android build output tree follows:"
-            find engine/app/build/outputs -maxdepth 10 -print 2>/dev/null || true
-            echo "Gradle build log tail follows:"
-            tail -n 160 gradle-build.log 2>/dev/null || true
+          mapfile -t apks < <(find engine/app/build/outputs/apk/release -type f -name '*.apk' | sort)
+          if (( ${#apks[@]} != 1 )); then
+            echo "ERROR: expected exactly 1 APK, found ${#apks[@]}: ${apks[*]:-none}"
             exit 1
           fi
-
-          valid=()
-          for f in "${candidates[@]}"; do
-            echo "Inspecting Gradle output: $f ($(stat -c%s "$f") bytes)"
-            if unzip -tq "$f" >/dev/null 2>&1 && unzip -Z1 "$f" | grep -Fxq 'AndroidManifest.xml'; then
-              valid+=("$f")
-            else
-              echo "WARNING: Ignoring invalid/non-APK Gradle output: $f"
-              file "$f" || true
-              xxd -l 32 "$f" || true
+          out="dist/GEO-Space-v${{ steps.ver.outputs.version_name }}.apk"
+          cp "${apks[0]}" "$out"
+          list="$(unzip -Z1 "$out")"
+          for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+            if ! grep -Fxq "lib/$abi/libblackbox.so" <<< "$list"; then
+              echo "ERROR: lib/$abi/libblackbox.so is missing from the APK"
+              exit 1
             fi
           done
-
-          if (( ${#valid[@]} == 0 )); then
-            echo "ERROR: No valid APK (ZIP containing AndroidManifest.xml) was produced."
-            exit 1
-          fi
-
-          # Prefer an explicitly universal APK; otherwise use the first valid
-          # APK produced by this build and label it accurately as the base APK.
-          chosen=""
-          for f in "${valid[@]}"; do
-            if [[ "$(basename "$f")" == *universal* ]]; then chosen="$f"; break; fi
-          done
-          [[ -n "$chosen" ]] || chosen="${valid[0]}"
-          cp -f "$chosen" "dist/GEO-Space-v${{ steps.ver.outputs.version_name }}-universal.apk"
-
-          # Preserve any other valid ABI APKs with stable names.
-          for f in "${valid[@]}"; do
-            [[ "$f" == "$chosen" ]] && continue
-            base=$(basename "$f")
-            case "$base" in
-              *arm64*)   cp -f "$f" "dist/GEO-Space-v${{ steps.ver.outputs.version_name }}-arm64-v8a.apk" ;;
-              *armeabi*) cp -f "$f" "dist/GEO-Space-v${{ steps.ver.outputs.version_name }}-armeabi-v7a.apk" ;;
-              *x86*|*universal*) ;;
-              *) echo "INFO: Additional APK retained only in build output: $f" ;;
-            esac
-          done
-
-          echo "Collected APK files:"
           ls -lah dist/
-          unzip -tq "dist/GEO-Space-v${{ steps.ver.outputs.version_name }}-universal.apk"
-      - name: Package APKS and XAPK
-        run: |
-          python3 - <<'PYCODE'
-          import json, zipfile
-          vn, vc = "${{ steps.ver.outputs.version_name }}", "${{ steps.ver.outputs.version_code }}"
-          apk = f"dist/GEO-Space-v{vn}-universal.apk"
-          with zipfile.ZipFile(f"dist/GEO-Space-v{vn}.apks", "w") as z:
-              z.write(apk, "base.apk")
-          info = {"xapk_version": 2, "package_name": "bb.geo.dual.space.plus.falcon.os.app",
-                  "name": "GEO-Space", "version_code": vc, "version_name": vn,
-                  "split_apks": [{"file": "base.apk", "id": "base"}]}
-          with zipfile.ZipFile(f"dist/GEO-Space-v{vn}.xapk", "w") as z:
-              z.write(apk, "base.apk")
-              z.writestr("manifest.json", json.dumps(info))
-          PYCODE
 
       - name: Verify APK signatures and package identity
         shell: bash
@@ -260,17 +202,12 @@ jobs:
             **versionCode:** ${{ steps.ver.outputs.version_code }}  
             **Company:** GEOCENTRIX-LK · **Owner:** BIG BOSS
 
-            ### Downloads (ARM only — no x86)
-            | File | ABI |
-            |------|-----|
-            | `GEO-Space-v${{ steps.ver.outputs.version_name }}-armeabi-v7a.apk` | 32-bit (armeabi-v7a) |
-            | `GEO-Space-v${{ steps.ver.outputs.version_name }}-arm64-v8a.apk` | 64-bit (arm64-v8a) |
-            | `GEO-Space-v${{ steps.ver.outputs.version_name }}-universal.apk` | Universal (32+64) |
+            ### Download
+            `GEO-Space-v${{ steps.ver.outputs.version_name }}.apk` contains armeabi-v7a, arm64-v8a, x86 and x86_64.
 
             ### Notes
-            - Android only (APK / APKS / XAPK including multi-split)
+            - Imports APK / APKS / XAPK, including split APKs
             - No work profile — BlackBox virtual space
-            - No x86 / x86_64 builds
           files: dist/*
           draft: false
           prerelease: false
