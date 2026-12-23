@@ -47,8 +47,10 @@ import java.io.FileOutputStream
 
 /** GEO-Space + Falcon OS host (Kotlin). BlackBox virtual space — no work profile. */
 class Main : Activity() {
-    private val BG = 0xff080808.toInt()
-    private val NEON = 0xff00bfff.toInt()
+    private val BG = 0xff050510.toInt()          // deep black-blue
+    private val NEON = 0xff00bfff.toInt()        // neon blue
+    private val ROYAL = 0xff1a237e.toInt()       // royal blue
+    private val GLASS = 0xcc0a0a1a.toInt()       // translucent glass
     private lateinit var sp: SharedPreferences
     private var ready = false
     private var cloneLaunchPending = false
@@ -96,12 +98,22 @@ class Main : Activity() {
 
     private fun applyPrefs() {
         requestedOrientation = sp.getInt("rot", 10)
-        val perf = sp.getBoolean("perf", false)
+        val mode = sp.getInt("power_mode", if (sp.getBoolean("perf", false)) 0 else 1)
+        val perf = mode == 0
+        val light = mode == 2
+        sp.edit().putBoolean("perf", perf).putBoolean("light", light).apply()
         if (perf) window.addFlags(128) else window.clearFlags(128)
         if (Build.VERSION.SDK_INT >= 24) {
             try {
                 Window::class.java.getMethod("setSustainedPerformanceMode", Boolean::class.javaPrimitiveType)
                     .invoke(window, perf)
+            } catch (_: Exception) {
+            }
+        }
+        // Light mode: disable transition animations where possible
+        if (light) {
+            try {
+                window.setWindowAnimations(0)
             } catch (_: Exception) {
             }
         }
@@ -118,10 +130,10 @@ class Main : Activity() {
     private fun glass(): Drawable {
         val g = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0x404169e1, 0x14ffffff, 0x2000bfff)
+            intArrayOf(0x661a237e, 0x2200bfff, 0x330a0a1a)
         )
-        g.cornerRadius = dp(if (sp.getInt("style", 0) == 2) 4 else 18).toFloat()
-        g.setStroke(dp(1), NEON)
+        g.cornerRadius = dp(14).toFloat()
+        g.setStroke(dp(1), 0x6600bfff)
         return g
     }
 
@@ -159,6 +171,7 @@ class Main : Activity() {
         Handler(Looper.getMainLooper()).postDelayed({
             if (isFinishing || isDestroyed) return@postDelayed
             ready = true
+            try { Store.ensureFolders(this) } catch (_: Throwable) {}
             if (!cloneLaunchPending) home()
             checkStartupAccess()
             if (!App.engineReady) {
@@ -211,6 +224,12 @@ class Main : Activity() {
                 Handler(Looper.getMainLooper()).post { checkStartupAccess() }
             }
         }
+    }
+
+    private fun version(): String = try {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+    } catch (_: Exception) {
+        "?"
     }
 
     private fun limit() = sp.getInt("quota", 65536) * 1048576L
@@ -276,6 +295,7 @@ class Main : Activity() {
 
     private fun loadTiles(): List<Triple<VApp, String, Drawable>> =
         AppTools.list().map { Triple(it, label(it), icon(it)) }
+            .sortedByDescending { sp.getBoolean("pin_${it.first.key}", false) }
 
     private fun fill(holder: ScrollView) {
         val tiles = cache
@@ -370,7 +390,7 @@ class Main : Activity() {
         val name = label(a)
         val status = text("Preparing…", 13f, NEON)
         val mode = Engines.mode(sp, a.key)
-        val info = "${a.pkg}\nSpace ${a.userId + 1}  •  ${Engines.MODES[mode]}\nFalcon OS 3.5.0  •  GEOCENTRIX-LK"
+        val info = "${a.pkg}\nSpace ${a.userId + 1}  •  ${Engines.MODES[mode]}\nFalcon OS ${version()}  •  GEOCENTRIX-LK"
         setContentView(loadingScreen(name, info, status))
 
         fun fail(title: String, detail: String) {
@@ -390,7 +410,13 @@ class Main : Activity() {
                         try {
                             status.text = "Starting $name…"
                             App.log("Launch: ${a.pkg} space=${a.userId + 1}")
-                            if (!BlackBoxCore.get().launchApk(a.pkg, a.userId)) {
+                            var started = BlackBoxCore.get().launchApk(a.pkg, a.userId)
+                            if (!started) {
+                                App.log("Launch retry: ${a.pkg}")
+                                BlackBoxCore.get().stopPackage(a.pkg, a.userId)
+                                started = BlackBoxCore.get().launchApk(a.pkg, a.userId)
+                            }
+                            if (!started) {
                                 fail("Launch failed", "No launchable screen found for $name. Remove it and add it again.")
                                 return@runOnUiThread
                             }
@@ -437,7 +463,10 @@ class Main : Activity() {
             "Open", "App info (storage, data, CPU, RAM)", "Add home screen shortcut", "Rename",
             "Change icon", "Reset name and icon", "Clone to another space",
             "Game controls: " + if (GameTools.enabled(a.pkg)) "ON" else "OFF",
-            "Force stop", "Clear data", "Remove", "Engine / launch mode", "Clear crash + cache"
+            "Force stop", "Clear data", "Remove", "Engine / launch mode", "Clear crash + cache",
+            if (GameTools.cfg(a.pkg, "nowebfix").exists()) "Web page fix: OFF" else "Web page fix: ON",
+            if (sp.getBoolean("pin_${a.key}", false)) "Unpin from top" else "Pin to top",
+            "Compatibility check"
         )
         pick(name, items) { w ->
             try {
@@ -479,6 +508,20 @@ class Main : Activity() {
                     12 -> Thread {
                         AppTools.clearCache(a)
                         runOnUiThread { Toast.makeText(this, "Cleared", Toast.LENGTH_SHORT).show() }
+                    }.start()
+                    13 -> {
+                        val off = GameTools.cfg(a.pkg, "nowebfix")
+                        if (off.exists()) off.delete() else App.write(off, "1")
+                        BlackBoxCore.get().stopPackage(a.pkg, a.userId)
+                    }
+                    14 -> {
+                        sp.edit().putBoolean("pin_${a.key}", !sp.getBoolean("pin_${a.key}", false)).apply()
+                        cache = cache.sortedByDescending { sp.getBoolean("pin_${it.first.key}", false) }
+                        home()
+                    }
+                    15 -> Thread {
+                        val r = Compat.report(this, a)
+                        runOnUiThread { if (!isFinishing) msg(name, r) }
                     }.start()
                     else -> confirm("Remove $name from Space ${a.userId + 1}?") {
                         BlackBoxCore.get().uninstallPackageAsUser(a.pkg, a.userId)
@@ -574,8 +617,20 @@ class Main : Activity() {
         }
     }
 
-    private fun engineList() =
-        msg("Engines", Engines.CATALOG.joinToString("\n\n") { "${it.first}\n${it.second}" })
+    private fun engineList() {
+        val tv = TextView(this).apply {
+            text = Engines.catalogText()
+            textSize = 13f
+            setTextColor(0xffe0e0ff.toInt())
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Falcon multi-engine status")
+            .setView(ScrollView(this).apply { addView(tv) })
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
 
     private fun work(label: String, job: () -> InstallResult) = batch(label, listOf(label to job))
 
@@ -718,17 +773,19 @@ class Main : Activity() {
             Triple("apps", "Clone apps", { installed() }),
             Triple("file", "Import files", { chooseFiles() }),
             Triple("apps", "Multi run", { multiRun() }),
+            Triple("apps", "Update clones", { updateClones() }),
             Triple("chip", "Task manager", { taskManager() }),
-            Triple("google", "Play / HMS", { services() }),
+            // Google Play removed fully — installs use engine / APK import only
             Triple("disk", "GEO folder", { folder() }),
             Triple("disk", "Storage", { storage() }),
             Triple("style", "OS style", { styles() }),
-            Triple("bolt", "Perf / Eco", { mode() }),
+            Triple("bolt", "Power mode", { mode() }),
             Triple("rotate", "Rotate", { orientation() }),
             Triple("sound", "Sound", { sound() }),
             Triple("net", "Network", { network() }),
             Triple("style", "Display", { go(Settings.ACTION_DISPLAY_SETTINGS) }),
             Triple("gear", "Device settings", { go(Settings.ACTION_SETTINGS) }),
+            Triple("style", "About GEO-Space", { about() }),
             Triple("bubble", "Float button", { floating() }),
             Triple("shot", "Screenshot", { shot() }),
             Triple("file", "Record", { record() }),
@@ -739,7 +796,7 @@ class Main : Activity() {
             Triple("log", "Crash log", { msg("Last 30 lines", App.read(File(App.dir, "log.txt"))) }),
             Triple("file", "Export report", { shareDiagnostics() }),
             Triple("gear", "App lock", { Lock.setup(this) }),
-            Triple("gear", "About", { msg("GEO Space", "Falcon OS\nVersion 3.5.0\nGEOCENTRIX-LK\nOwner: BIG BOSS\nEngine: NewBlackbox") }),
+            Triple("gear", "About", { msg("GEO Space", "Falcon OS\nVersion ${version()}\nGEOCENTRIX-LK\nOwner: BIG BOSS\nEngine: NewBlackbox") }),
             Triple("off", "Stop all apps", { stopAll() }),
             Triple("off", "Minimize", { moveTaskToBack(true); Unit })
         )
@@ -762,6 +819,23 @@ class Main : Activity() {
         })
         d.window?.decorView?.systemUiVisibility = 5894
         d.show()
+    }
+
+    private fun updateClones() {
+        Thread {
+            val old = Compat.outdated(this)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (old.isEmpty()) msg("Update clones", "All clones match the apps on this phone.")
+                else batch("Update clones", old.map { a ->
+                    val job: () -> InstallResult = {
+                        BlackBoxCore.get().stopPackage(a.pkg, a.userId)
+                        BlackBoxCore.get().installPackageAsUser(a.pkg, a.userId)
+                    }
+                    "${label(a)} (Space ${a.userId + 1})" to job
+                })
+            }
+        }.start()
     }
 
     private fun taskManager() {
@@ -792,37 +866,25 @@ class Main : Activity() {
     }
 
     private fun services() {
-        pick("Store services", arrayOf("Google Play services + Play Store", "Huawei HMS Core + AppGallery")) { w ->
-            val wanted = if (w == 0) listOf("com.google.android.gsf", "com.google.android.gms", "com.android.vending")
-            else listOf("com.huawei.hwid", "com.huawei.appmarket")
-            chooseSpace { space ->
-                val found = wanted.filter {
-                    try {
-                        packageManager.getApplicationInfo(it, 0); true
-                    } catch (_: PackageManager.NameNotFoundException) {
-                        false
-                    }
-                }
-                if (found.isEmpty()) {
-                    msg("Not on this phone", "These services are copied from your phone. Install them on the phone first, then try again.")
-                    return@chooseSpace
-                }
-                val gms = BlackBoxCore::class.java.methods.firstOrNull { it.name == "installGms" && it.parameterTypes.size == 1 }
-                if (w == 0 && gms != null) {
-                    val all: () -> InstallResult = { gms.invoke(BlackBoxCore.get(), space) as InstallResult }
-                    batch("Store services", listOf("Google services" to all))
-                    return@chooseSpace
-                }
-                batch("Store services", found.map { p ->
-                    val job: () -> InstallResult = {
-                        if (BlackBoxCore.get().isInstalled(p, space)) InstallResult()
-                        else BlackBoxCore.get().installPackageAsUser(p, space)
-                    }
-                    p to job
-                })
-            }
-        }
+        // Google Play fully removed from Falcon OS / GEO-Space.
+        // Cloned apps install only via engine (BlackBoxCore.installPackageAsUser)
+        // or APK / APKS / XAPK import — no Play Store dependency.
+        msg(
+            "Play Store removed",
+            "GEO-Space does not use Google Play.
+
+" +
+                "Install clones from:
+" +
+                "• Menu → Clone apps (device packages)
+" +
+                "• Import APK / APKS / XAPK / APKM
+
+" +
+                "Optional HMS packages can still be cloned if already on the device."
+        )
     }
+
 
     private fun folder() {
         Store.prepare(this)
@@ -840,9 +902,28 @@ class Main : Activity() {
 
     private fun styles() = pick("OS style", STYLES) { sp.edit().putInt("style", it).apply(); home() }
 
-    private fun mode() = pick("Mode", arrayOf("Performance (screen on, sustained)", "Eco / Normal")) {
-        sp.edit().putBoolean("perf", it == 0).apply()
+    private fun mode() = pick(
+        "Falcon power mode",
+        arrayOf(
+            "Performance (Always-on display / sustained perf)",
+            "Eco / Normal",
+            "Light (battery save, no animations)"
+        )
+    ) {
+        sp.edit()
+            .putInt("power_mode", it)
+            .putBoolean("perf", it == 0)
+            .putBoolean("light", it == 2)
+            .apply()
         applyPrefs()
+        msg(
+            "Mode set",
+            when (it) {
+                0 -> "Performance: sustained performance + screen preference"
+                2 -> "Light: battery save, animations reduced"
+                else -> "Eco: normal balanced mode"
+            }
+        )
     }
 
     private fun orientation() = pick("Orientation", arrayOf("Auto", "Sensor", "Portrait", "Landscape")) {
@@ -857,7 +938,7 @@ class Main : Activity() {
         }
     }
 
-    private fun storage() = pick("Storage limit", arrayOf("500 MB", "1 GB (default)", "2 GB", "4 GB", "Custom")) { w ->
+    private fun storage() = pick("Storage limit", arrayOf("500 MB", "1 GB", "2 GB", "4 GB", "Custom")) { w ->
         if (w < 4) {
             sp.edit().putInt("quota", intArrayOf(500, 1024, 2048, 4096)[w]).apply()
             home()
@@ -1275,6 +1356,43 @@ class Main : Activity() {
                     msg("Export failed", t.message ?: t.javaClass.simpleName)
                 }
             }.show()
+    }
+
+    
+    private fun about() {
+        val body = buildString {
+            appendLine("GEO Space  •  Falcon OS")
+            appendLine("Version ${version()}")
+            appendLine()
+            appendLine("Company / community: GEOCENTRIX-LK")
+            appendLine("Owner: BIG BOSS")
+            appendLine()
+            appendLine("Virtual engine: NewBlackbox (BlackBox family)")
+            appendLine("Work Profile: not used")
+            appendLine("Google Play: removed — APK / engine install only")
+            appendLine()
+            appendLine("Storage folder: GEO-Space (internal + external)")
+            appendLine()
+            appendLine("Power modes: Performance · Eco · Light")
+            appendLine("Floating button: assistant menu (overlay)")
+            appendLine("Privacy: app lock + biometric")
+            appendLine()
+            appendLine("Package: $packageName")
+        }
+        val tv = TextView(this).apply {
+            text = body
+            textSize = 14f
+            setTextColor(0xffe8f0ff.toInt())
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(16), dp(20), dp(16))
+            background = glass()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("About")
+            .setView(tv)
+            .setPositiveButton("Engine list") { _, _ -> engineList() }
+            .setNegativeButton("Close", null)
+            .show()
     }
 
     private fun shot() {

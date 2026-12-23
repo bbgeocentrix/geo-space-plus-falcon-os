@@ -96,6 +96,7 @@ object Importer {
             if (base == null) throw IOException("No base APK found in this package")
             if (apks.sumOf { it.length() } > room) throw IOException("Storage limit reached")
             checkCpu(apks)
+            Compat.tooNew(c, base.absolutePath)?.let { throw IOException(it) }
             if (base.name != "base.apk") {
                 val renamed = File(dir, "base.apk")
                 if (!renamed.exists() && base.renameTo(renamed)) base = renamed
