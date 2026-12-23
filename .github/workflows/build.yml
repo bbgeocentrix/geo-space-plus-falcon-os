@@ -64,42 +64,47 @@ jobs:
           set -euo pipefail
           mkdir -p engine/app
 
-          # Normalize line breaks/spaces commonly introduced when copying Base64.
+          # Prefer a release key from GitHub Secrets when configured.
           if [[ -n "${KEYSTORE_BASE64:-}" ]]; then
             KEY_B64="$(printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]')"
             if [[ "$KEY_B64" =~ ^[A-Za-z0-9+/]*={0,2}$ ]] && (( ${#KEY_B64} % 4 == 0 )); then
-              if printf '%s' "$KEY_B64" | base64 --decode > engine/app/release.keystore 2>/dev/null \
+              if printf '%s' "$KEY_B64" | base64 --decode > engine/app/release.keystore 2>/dev/null \\
                   && [[ -s engine/app/release.keystore ]]; then
                 {
-                  printf 'storeFile=release.keystore\n'
-                  printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
-                  printf 'keyAlias=%s\n' "$KEY_ALIAS"
-                  printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+                  printf 'storeFile=release.keystore\\n'
+                  printf 'storePassword=%s\\n' "$KEYSTORE_PASSWORD"
+                  printf 'keyAlias=%s\\n' "$KEY_ALIAS"
+                  printf 'keyPassword=%s\\n' "$KEY_PASSWORD"
                 } > engine/app/keystore.properties
                 echo "Using release keystore from GitHub Secrets"
               else
-                echo "WARNING: KEYSTORE_BASE64 could not be decoded; checking repository fallback files."
+                echo "WARNING: Invalid KEYSTORE_BASE64; using CI fallback key."
                 rm -f engine/app/release.keystore
               fi
             else
-              echo "WARNING: KEYSTORE_BASE64 contains invalid Base64 characters or padding; checking repository fallback files."
+              echo "WARNING: Invalid KEYSTORE_BASE64 format; using CI fallback key."
             fi
           fi
 
-          # This project already includes fallback signing files under app/.
+          # The uploaded project contains app/debug.jks, but no release key or
+          # keystore.properties. Use it only as a CI fallback so APK assembly
+          # does not fail when signing secrets have not been configured.
           if [[ ! -s engine/app/release.keystore || ! -s engine/app/keystore.properties ]]; then
-            if [[ -s app/release.keystore && -s app/keystore.properties ]]; then
-              cp app/release.keystore engine/app/release.keystore
-              cp app/keystore.properties engine/app/keystore.properties
-              echo "Using repository signing files from app/"
-            else
-              echo "ERROR: No valid signing keystore found. Set KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD GitHub Actions secrets, or provide app/release.keystore and app/keystore.properties."
+            if [[ ! -s app/debug.jks ]]; then
+              echo "ERROR: No release keystore secret and app/debug.jks fallback is missing."
               exit 1
             fi
+            cp app/debug.jks engine/app/ci-fallback.jks
+            {
+              printf 'storeFile=ci-fallback.jks\\n'
+              printf 'storePassword=android\\n'
+              printf 'keyAlias=k\\n'
+              printf 'keyPassword=android\\n'
+            } > engine/app/keystore.properties
+            echo "Using debug.jks as a CI-only signing fallback. Configure release secrets for production."
           fi
 
-          chmod 600 engine/app/release.keystore engine/app/keystore.properties
-          test -s engine/app/release.keystore
+          chmod 600 engine/app/*.jks engine/app/*.keystore engine/app/keystore.properties 2>/dev/null || true
           test -s engine/app/keystore.properties
 
       - name: Fix Android values resource filenames
@@ -131,7 +136,7 @@ jobs:
           cd engine
           chmod +x gradlew
           # Release = minifyEnabled true + proguard-rules.pro
-          ./gradlew :app:assembleRelease --stacktrace
+          ./gradlew :app:assembleRelease --stacktrace --no-daemon 2>&1 | tee ../gradle-build.log
 
       - name: Collect & rename APKs
         run: |
@@ -182,6 +187,14 @@ jobs:
           name: GEO-Space-v${{ steps.ver.outputs.version_name }}-apks
           path: dist/*
           if-no-files-found: error
+
+      - name: Upload Gradle diagnostic log
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gradle-build-log
+          path: gradle-build.log
+          if-no-files-found: ignore
 
       - name: Create / update GitHub Release
         uses: softprops/action-gh-release@v3
