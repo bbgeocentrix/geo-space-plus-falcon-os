@@ -59,7 +59,7 @@ class Recorder : Service() {
             val dm = resources.displayMetrics
             val w = 720
             val h = (720 * dm.heightPixels / dm.widthPixels) / 2 * 2
-            val out = File(getExternalFilesDir("Movies"), "falcon-${System.currentTimeMillis()}.mp4")
+            val out = File(Store.dir(this, "Recordings"), "falcon-${System.currentTimeMillis()}.mp4")
             r = MediaRecorder().apply {
                 setVideoSource(MediaRecorder.VideoSource.SURFACE)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)

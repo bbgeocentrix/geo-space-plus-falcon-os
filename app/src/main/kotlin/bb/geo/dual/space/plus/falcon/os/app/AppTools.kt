@@ -1,0 +1,128 @@
+package bb.geo.dual.space.plus.falcon.os.app
+
+import android.app.ActivityManager
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import android.os.Process
+import android.system.Os
+import android.system.OsConstants
+import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.core.env.BEnvironment
+import top.niunaijun.blackbox.entity.pm.InstallResult
+import java.io.File
+import java.io.IOException
+
+data class VApp(val info: ApplicationInfo, val userId: Int) {
+    val pkg: String get() = info.packageName
+    val key: String get() = "${info.packageName}#$userId"
+}
+
+data class Proc(val pid: Int, val name: String, val ramKb: Long, val ticks: Long)
+
+/** Per-app data, storage, CPU / RAM and repair helpers. */
+object AppTools {
+    const val SPACES = 4
+
+    fun list(): List<VApp> {
+        if (!App.engineReady) return emptyList()
+        val out = ArrayList<VApp>()
+        for (u in 0 until SPACES) {
+            try {
+                BlackBoxCore.get().getInstalledApplications(0, u)?.forEach { out.add(VApp(it, u)) }
+            } catch (t: Throwable) {
+                App.logThrowable("List virtual apps failed (space ${u + 1})", t)
+            }
+        }
+        return out
+    }
+
+    fun sizeOf(f: File?): Long {
+        if (f == null || !f.exists()) return 0
+        if (f.isFile) return f.length()
+        var n = 0L
+        f.listFiles()?.forEach { x ->
+            try {
+                if (x.canonicalPath == x.absolutePath) n += sizeOf(x)
+            } catch (_: Exception) {
+            }
+        }
+        return n
+    }
+
+    fun totalUsed(c: Context): Long =
+        sizeOf(File(c.applicationInfo.dataDir)) + sizeOf(c.getExternalFilesDir("blackbox"))
+
+    fun codeSize(a: VApp): Long = sizeOf(BEnvironment.getAppDir(a.pkg))
+
+    fun dataSize(a: VApp): Long =
+        sizeOf(BEnvironment.getDataDir(a.pkg, a.userId)) + sizeOf(BEnvironment.getDeDataDir(a.pkg, a.userId))
+
+    fun externalSize(a: VApp): Long =
+        sizeOf(BEnvironment.getExternalDataDir(a.pkg, a.userId)) + sizeOf(BEnvironment.getExternalObbDir(a.pkg, a.userId))
+
+    /** Virtual processes run under our UID and are named after the cloned package. */
+    fun processes(): List<Proc> {
+        val out = ArrayList<Proc>()
+        File("/proc").listFiles()?.forEach { d ->
+            val pid = d.name.toIntOrNull() ?: return@forEach
+            try {
+                if (Os.stat(d.path).st_uid != Process.myUid()) return@forEach
+                val name = File(d, "cmdline").readText().substringBefore('\u0000').trim()
+                val stat = File(d, "stat").readText().substringAfterLast(')').trim().split(" ")
+                val ram = File(d, "status").readLines().firstOrNull { it.startsWith("VmRSS") }
+                    ?.filter { it.isDigit() }?.toLongOrNull() ?: 0L
+                out.add(Proc(pid, name, ram, stat[11].toLong() + stat[12].toLong()))
+            } catch (_: Exception) {
+            }
+        }
+        return out
+    }
+
+    private fun matches(p: Proc, pkg: String) = p.name == pkg || p.name.startsWith("$pkg:")
+
+    /** Returns "CPU x% • RAM y MB" sampled over half a second. Call off the main thread. */
+    fun usage(pkg: String): String {
+        val before = processes().filter { matches(it, pkg) }
+        if (before.isEmpty()) return "Not running"
+        Thread.sleep(500)
+        val after = processes().filter { matches(it, pkg) }
+        val delta = after.sumOf { a -> a.ticks - (before.firstOrNull { it.pid == a.pid }?.ticks ?: a.ticks) }
+        val hz = Os.sysconf(OsConstants._SC_CLK_TCK).coerceAtLeast(1)
+        val cpu = delta * 100.0 / hz / 0.5 / Runtime.getRuntime().availableProcessors()
+        return "CPU ${"%.1f".format(cpu)}% • RAM ${after.sumOf { it.ramKb } / 1024} MB"
+    }
+
+    fun deviceRam(c: Context): String {
+        val m = ActivityManager.MemoryInfo()
+        (c.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(m)
+        return "${m.availMem / 1048576} / ${m.totalMem / 1048576} MB free"
+    }
+
+    /** Clone an app that already lives in the virtual space into another space. */
+    fun cloneToSpace(c: Context, a: VApp, target: Int): InstallResult {
+        try {
+            c.packageManager.getPackageInfo(a.pkg, 0)
+            return BlackBoxCore.get().installPackageAsUser(a.pkg, target)
+        } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
+        }
+        // Imported app: the engine clears its code folder on reinstall, so copy first.
+        val tmp = File(c.cacheDir, "space_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val apks = BEnvironment.getAppDir(a.pkg).listFiles()?.filter { it.isFile && it.name.endsWith(".apk") }
+            if (apks.isNullOrEmpty()) throw IOException("Original APK files not found. Import the app again.")
+            apks.forEach { it.copyTo(File(tmp, it.name)) }
+            return BlackBoxCore.get().installPackageAsUser(File(tmp, "base.apk"), target)
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+
+    /** A host-app update moves its APK; refresh the clone (app data is kept). */
+    fun repairIfStale(a: VApp) {
+        val source = a.info.sourceDir ?: return
+        if (File(source).exists()) return
+        App.log("Clone source moved, refreshing: ${a.pkg}")
+        val r = BlackBoxCore.get().installPackageAsUser(a.pkg, a.userId)
+        if (!r.success) App.log("Clone refresh failed: ${r.msg}")
+    }
+}

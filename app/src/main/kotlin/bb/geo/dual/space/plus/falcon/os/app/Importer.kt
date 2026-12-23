@@ -1,0 +1,117 @@
+package bb.geo.dual.space.plus.falcon.os.app
+
+import android.content.Context
+import android.net.Uri
+import android.os.Build
+import android.os.Process
+import org.json.JSONObject
+import top.niunaijun.blackbox.BlackBoxCore
+import top.niunaijun.blackbox.core.env.BEnvironment
+import top.niunaijun.blackbox.entity.pm.InstallResult
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.util.Collections
+import java.util.zip.ZipFile
+
+/** Imports APK / APKS / XAPK / APKM, including split APKs and XAPK OBB game data. */
+object Importer {
+    private fun save(input: InputStream, out: File) {
+        input.use { i -> out.outputStream().use { o -> i.copyTo(o, 65536) } }
+    }
+
+    private fun is64(): Boolean =
+        if (Build.VERSION.SDK_INT >= 23) Process.is64Bit() else Build.CPU_ABI.contains("64")
+
+    /** Skip CPU splits that this GEO-Space process cannot load. */
+    private fun wrongCpuSplit(name: String): Boolean {
+        val n = name.lowercase().replace('-', '_')
+        if (n.contains("x86")) return true
+        return if (is64()) n.contains("armeabi") else n.contains("arm64")
+    }
+
+    private fun checkCpu(apks: List<File>) {
+        val abis = HashSet<String>()
+        for (a in apks) ZipFile(a).use { z ->
+            for (e in Collections.list(z.entries())) {
+                val p = e.name.split('/')
+                if (p.size > 2 && p[0] == "lib" && e.name.endsWith(".so")) abis.add(p[1])
+            }
+        }
+        if (abis.isEmpty()) return
+        val ok = if (is64()) "arm64-v8a" in abis else abis.any { it.startsWith("armeabi") }
+        if (!ok) throw IOException(
+            if (is64()) "This is a 32-bit app. Install the armeabi-v7a build of GEO-Space to run it."
+            else "This is a 64-bit app. Install the arm64-v8a build of GEO-Space to run it."
+        )
+    }
+
+    fun install(c: Context, uri: Uri, userId: Int, room: Long): InstallResult {
+        // A new folder per import: the engine caches CPU checks by file path.
+        val dir = File(c.cacheDir, "imp_${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val input = File(dir, "input.bin")
+            save(c.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open file"), input)
+            val apks = mutableListOf<File>()
+            var pkgName = ""
+            val obbNames = mutableListOf<String>()
+            ZipFile(input).use { z ->
+                if (z.getEntry("AndroidManifest.xml") == null) {
+                    val all = Collections.list(z.entries()).filter { !it.isDirectory }
+                    z.getEntry("manifest.json")?.let { m ->
+                        pkgName = try {
+                            JSONObject(z.getInputStream(m).bufferedReader().readText()).optString("package_name")
+                        } catch (_: Exception) {
+                            ""
+                        }
+                    }
+                    var entries = all.filter { it.name.endsWith(".apk", true) }
+                    // bundletool .apks: use splits/, never mix in standalones/
+                    val splits = entries.filter { it.name.startsWith("splits/") }
+                    entries = if (splits.isNotEmpty()) splits
+                    else entries.filter { !it.name.startsWith("standalones/") }
+                    entries.forEachIndexed { n, e ->
+                        var name = File(e.name).name
+                        if (entries.size > 1 && wrongCpuSplit(name)) return@forEachIndexed
+                        if (File(dir, name).exists()) name = "${n}_$name"
+                        val out = File(dir, name)
+                        save(z.getInputStream(e), out)
+                        apks.add(out)
+                    }
+                    obbNames.addAll(all.filter { it.name.endsWith(".obb", true) }.map { it.name })
+                }
+            }
+            if (apks.isEmpty()) {
+                val single = File(dir, "base.apk")
+                if (!input.renameTo(single)) throw IOException("Cannot prepare APK")
+                apks.add(single)
+            }
+            val names = listOf("base.apk", "base-master.apk", "$pkgName.apk", "universal.apk")
+            var base = names.firstNotNullOfOrNull { w -> apks.firstOrNull { it.name.equals(w, true) } }
+            if (base == null) base = apks.sortedByDescending { it.length() }.firstOrNull {
+                val n = it.name.lowercase()
+                !n.startsWith("config") && !n.startsWith("split") &&
+                    c.packageManager.getPackageArchiveInfo(it.absolutePath, 0) != null
+            }
+            if (base == null) throw IOException("No base APK found in this package")
+            if (apks.sumOf { it.length() } > room) throw IOException("Storage limit reached")
+            checkCpu(apks)
+            if (base.name != "base.apk") {
+                val renamed = File(dir, "base.apk")
+                if (!renamed.exists() && base.renameTo(renamed)) base = renamed
+            }
+            // The patched engine copies the sibling split APKs and their native libraries.
+            val result = BlackBoxCore.get().installPackageAsUser(base!!, userId)
+            val pkg = result.packageName
+            if (result.success && pkg != null && obbNames.isNotEmpty()) {
+                val obbDir = BEnvironment.getExternalObbDir(pkg, userId).apply { mkdirs() }
+                ZipFile(input).use { z ->
+                    for (n in obbNames) z.getEntry(n)?.let { save(z.getInputStream(it), File(obbDir, File(n).name)) }
+                }
+            }
+            return result
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}

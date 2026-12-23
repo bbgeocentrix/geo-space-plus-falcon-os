@@ -75,7 +75,7 @@ object GameTools {
                 if (binding && point == null) {
                     if (e.actionMasked == MotionEvent.ACTION_UP) {
                         point = floatArrayOf(e.x / d.width, e.y / d.height)
-                        toast("Now press a key / button • දැන් key එක ඔබන්න")
+                        toast("Now press a key / button")
                     }
                     return true
                 }
@@ -184,7 +184,7 @@ object GameTools {
                     0 -> {
                         binding = true
                         point = null
-                        toast("Tap the game button position • තැන tap කරන්න")
+                        toast("Tap the game button position")
                     }
                     1 -> {
                         if (recording) {
