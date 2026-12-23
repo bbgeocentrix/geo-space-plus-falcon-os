@@ -11,12 +11,14 @@ import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import java.io.File
 
 class Recorder : Service() {
     private var r: MediaRecorder? = null
     private var p: MediaProjection? = null
     private var v: VirtualDisplay? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -38,6 +40,12 @@ class Recorder : Service() {
                     .setSmallIcon(android.R.drawable.presence_video_online)
                     .build()
             )
+            // Keep the CPU awake only while the user-authorized recording is active.
+            val power = getSystemService(POWER_SERVICE) as PowerManager
+            wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "GEO-Space:ScreenRecording").apply {
+                setReferenceCounted(false)
+                acquire(6L * 60L * 60L * 1000L) // 6-hour safety timeout
+            }
             val code = intent?.getIntExtra("code", 0) ?: 0
             @Suppress("DEPRECATION")
             val data = intent?.getParcelableExtra<Intent>("data") ?: run {
@@ -86,6 +94,12 @@ class Recorder : Service() {
         }
         v?.release()
         p?.stop()
+        try {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        } catch (e: Exception) {
+            App.logThrowable("Recording wake lock release failed", e)
+        }
+        wakeLock = null
         r = null; v = null; p = null
     }
 

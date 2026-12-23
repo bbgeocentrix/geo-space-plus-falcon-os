@@ -4,7 +4,10 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.Dialog
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Intent
+import android.Manifest
 import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -18,8 +21,10 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
 import android.view.Window
@@ -49,6 +54,14 @@ class Main : Activity() {
     private var cloneLaunchPending = false
     private var cloneLaunchPaused = false
     private var launchToken = 0
+    private var permissionPromptedThisRun = false
+    private var permissionFlowActive = false
+    private var permissionFlowStage = 0
+    private var permissionSettingsReturnPending = false
+    private var pendingBootEnable = false
+
+    private val requestNotificationsCode = 4101
+    private val requestRuntimeAccessCode = 4102
 
     companion object {
         private val STYLES = arrayOf("Falcon", "Gaming", "Windows-like", "Ubuntu-like", "Apple-like")
@@ -57,6 +70,7 @@ class Main : Activity() {
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         sp = getSharedPreferences("s", 0)
+        ensureNotificationChannels()
         applyPrefs()
         splash()
     }
@@ -132,6 +146,7 @@ class Main : Activity() {
         Handler(Looper.getMainLooper()).postDelayed({
             ready = true
             home()
+            checkStartupAccess()
             if (!App.engineReady) {
                 msg(
                     "Virtual engine not ready",
@@ -154,6 +169,22 @@ class Main : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (permissionSettingsReturnPending && permissionFlowActive) {
+            permissionSettingsReturnPending = false
+            Handler(Looper.getMainLooper()).post { advanceStartupAccessFlow() }
+        }
+        if (pendingBootEnable) {
+            pendingBootEnable = false
+            if (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)) {
+                sp.edit().putBoolean("auto_start_bubble", true).apply()
+                Toast.makeText(this, "Falcon Menu will start after reboot", Toast.LENGTH_LONG).show()
+            } else {
+                Toast.makeText(this, "Floating window access was not granted; auto-start remains off", Toast.LENGTH_LONG).show()
+            }
+        }
+        if (ready && !permissionFlowActive && !permissionPromptedThisRun) {
+            Handler(Looper.getMainLooper()).post { checkStartupAccess() }
+        }
         // A virtual app normally pauses this host Activity while it is visible.
         // When the user returns, restore the Falcon OS app grid.
         if (cloneLaunchPending && cloneLaunchPaused) {
@@ -579,6 +610,8 @@ class Main : Activity() {
             arrayOf("log", "Crash log (30 lines)"),
             arrayOf("chip", "Engine health check"),
             arrayOf("file", "Export diagnostics"),
+            arrayOf("gear", "Permissions & background access"),
+            arrayOf("gear", "Auto-start Falcon Menu after reboot"),
             arrayOf("off", "Minimize / Exit")
         )
         m.forEachIndexed { n, row ->
@@ -595,6 +628,322 @@ class Main : Activity() {
         d.setContentView(s)
         d.window?.decorView?.systemUiVisibility = 5894
         d.show()
+    }
+
+    private fun ensureNotificationChannels() {
+        if (Build.VERSION.SDK_INT < 26) return
+        try {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel("rec", "Recording", NotificationManager.IMPORTANCE_LOW)
+            )
+            manager.createNotificationChannel(
+                NotificationChannel("bubble", "Falcon bubble", NotificationManager.IMPORTANCE_LOW)
+            )
+        } catch (t: Throwable) {
+            App.logThrowable("Create notification channels failed", t)
+        }
+    }
+
+    private fun notificationAccessGranted(): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun overlayAccessGranted(): Boolean =
+        Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this)
+
+    private fun batteryOptimizationIgnored(): Boolean = try {
+        Build.VERSION.SDK_INT < 23 ||
+            (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+    } catch (_: Throwable) {
+        false
+    }
+
+    @Suppress("DEPRECATION")
+    private fun declaredHostPermissions(): Set<String> = try {
+        packageManager.getPackageInfo(packageName, PackageManager.GET_PERMISSIONS)
+            .requestedPermissions?.toSet() ?: emptySet()
+    } catch (_: Throwable) {
+        emptySet()
+    }
+
+    private fun missingBlackBoxRuntimePermissions(): List<String> {
+        if (Build.VERSION.SDK_INT < 23) return emptyList()
+        val declared = declaredHostPermissions()
+        val candidates = mutableListOf(
+            Manifest.permission.READ_PHONE_STATE,
+            Manifest.permission.READ_CALL_LOG,
+            Manifest.permission.CALL_PHONE
+        )
+        if (Build.VERSION.SDK_INT >= 26) candidates.add(Manifest.permission.READ_PHONE_NUMBERS)
+        if (Build.VERSION.SDK_INT < 30) {
+            candidates.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            candidates.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+        return candidates.distinct().filter { permission ->
+            permission in declared && checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED
+        }
+    }
+
+    private fun allFilesAccessDeclared(): Boolean =
+        "android.permission.MANAGE_EXTERNAL_STORAGE" in declaredHostPermissions()
+
+    private fun fullStorageAccessGranted(): Boolean =
+        Build.VERSION.SDK_INT < 30 || !allFilesAccessDeclared() || Environment.isExternalStorageManager()
+
+    private fun notificationPromptManagedByAndroid(): Boolean =
+        Build.VERSION.SDK_INT >= 33 && applicationInfo.targetSdkVersion < 33
+
+    private fun missingStartupAccess(): List<String> = buildList {
+        if (!notificationAccessGranted() && !notificationPromptManagedByAndroid()) {
+            add("Notifications (foreground-service status)")
+        }
+        if (missingBlackBoxRuntimePermissions().isNotEmpty()) add("Phone / call-log and legacy storage permissions for compatible cloned apps")
+        if (!fullStorageAccessGranted()) add("All-files access (Android 11+ shared storage compatibility)")
+        if (!overlayAccessGranted()) add("Floating window (Falcon floating menu)")
+        if (!batteryOptimizationIgnored()) add("Battery optimization exemption (optional background reliability)")
+    }
+
+    /** Ask once per app process; after grant, the corresponding item disappears from this check. */
+    private fun checkStartupAccess(force: Boolean = false) {
+        if (!ready || permissionFlowActive || (!force && permissionPromptedThisRun)) return
+        val missing = missingStartupAccess()
+        if (missing.isEmpty()) return
+        permissionPromptedThisRun = true
+        val details = buildString {
+            append("The following access is not enabled:\n\n")
+            missing.forEach { append("• ").append(it).append('\n') }
+            append("\nPhone/call-log access is for cloned apps that use those Android APIs. ")
+            append("All-files access is a separate Android setting and exposes shared files. Grant only if you trust the apps you clone.")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("GEO-Space permissions")
+            .setMessage(details)
+            .setPositiveButton("Review missing access") { _, _ ->
+                permissionFlowActive = true
+                permissionFlowStage = 0
+                advanceStartupAccessFlow()
+            }
+            .setNegativeButton("Not now", null)
+            .show()
+    }
+
+    private fun advanceStartupAccessFlow() {
+        if (!permissionFlowActive || isFinishing || isDestroyed) return
+        when (permissionFlowStage) {
+            0 -> {
+                permissionFlowStage = 1
+                // This project pins BlackBox at targetSdkVersion 28. Android owns
+                // the first POST_NOTIFICATIONS prompt for targets <=32 after a
+                // channel is created; this route is for a prior denial.
+                if (Build.VERSION.SDK_INT >= 33 && !notificationAccessGranted()) {
+                    if (applicationInfo.targetSdkVersion >= 33) {
+                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), requestNotificationsCode)
+                    } else {
+                        AlertDialog.Builder(this)
+                            .setTitle("Notifications are disabled")
+                            .setMessage("Android controls the first notification prompt for this build. If it was already declined, open GEO-Space notification settings to enable foreground-service notifications.")
+                            .setPositiveButton("Open notification settings") { _, _ ->
+                                permissionSettingsReturnPending = true
+                                try {
+                                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                    })
+                                } catch (t: Throwable) {
+                                    permissionSettingsReturnPending = false
+                                    App.logThrowable("Open notification settings failed", t)
+                                    advanceStartupAccessFlow()
+                                }
+                            }
+                            .setNegativeButton("Skip") { _, _ -> advanceStartupAccessFlow() }
+                            .show()
+                    }
+                    return
+                }
+                advanceStartupAccessFlow()
+            }
+            1 -> {
+                permissionFlowStage = 2
+                val missing = missingBlackBoxRuntimePermissions()
+                if (missing.isNotEmpty()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("BlackBox app compatibility permissions")
+                        .setMessage("Some cloned apps use phone, call-log or shared-storage APIs. Only grant these permissions if you trust the apps you clone. Call-log access can expose call history and phone numbers.")
+                        .setPositiveButton("Request missing permissions") { _, _ ->
+                            try {
+                                requestPermissions(missing.toTypedArray(), requestRuntimeAccessCode)
+                            } catch (t: Throwable) {
+                                App.logThrowable("Request BlackBox runtime permissions failed", t)
+                                advanceStartupAccessFlow()
+                            }
+                        }
+                        .setNegativeButton("Skip") { _, _ -> advanceStartupAccessFlow() }
+                        .show()
+                    return
+                }
+                advanceStartupAccessFlow()
+            }
+            2 -> {
+                permissionFlowStage = 3
+                if (Build.VERSION.SDK_INT >= 30 && allFilesAccessDeclared() && !fullStorageAccessGranted()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Allow all-files access")
+                        .setMessage("The BlackBox engine declares all-files access for cloned-app shared-storage compatibility. This grants broad access to shared files. Allow it only if you trust your cloned apps; APK import itself continues to work with the file picker.")
+                        .setPositiveButton("Open storage settings") { _, _ ->
+                            permissionSettingsReturnPending = true
+                            try {
+                                startActivity(Intent(
+                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:$packageName")
+                                ))
+                            } catch (t: Throwable) {
+                                permissionSettingsReturnPending = false
+                                App.logThrowable("Open all-files settings failed", t)
+                                advanceStartupAccessFlow()
+                            }
+                        }
+                        .setNegativeButton("Skip") { _, _ -> advanceStartupAccessFlow() }
+                        .show()
+                    return
+                }
+                advanceStartupAccessFlow()
+            }
+            3 -> {
+                permissionFlowStage = 4
+                if (!overlayAccessGranted()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Allow floating window")
+                        .setMessage("Falcon's floating menu needs the Android 'Display over other apps' setting. GEO-Space will not enable it without your approval.")
+                        .setPositiveButton("Open settings") { _, _ ->
+                            permissionSettingsReturnPending = true
+                            try {
+                                startActivity(Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName")
+                                ))
+                            } catch (t: Throwable) {
+                                permissionSettingsReturnPending = false
+                                App.logThrowable("Open overlay permission settings failed", t)
+                                advanceStartupAccessFlow()
+                            }
+                        }
+                        .setNegativeButton("Skip") { _, _ -> advanceStartupAccessFlow() }
+                        .show()
+                    return
+                }
+                advanceStartupAccessFlow()
+            }
+            4 -> {
+                permissionFlowStage = 5
+                if (Build.VERSION.SDK_INT >= 23 && !batteryOptimizationIgnored()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Background reliability (optional)")
+                        .setMessage("You can allow GEO-Space to be excluded from battery optimization. This is optional and may increase battery use. Choose Allow only if you need the floating menu to keep running in the background.")
+                        .setPositiveButton("Open battery settings") { _, _ ->
+                            permissionSettingsReturnPending = true
+                            try {
+                                startActivity(Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:$packageName")
+                                ))
+                            } catch (t: Throwable) {
+                                permissionSettingsReturnPending = false
+                                App.logThrowable("Open battery optimization settings failed", t)
+                                advanceStartupAccessFlow()
+                            }
+                        }
+                        .setNegativeButton("Skip") { _, _ -> advanceStartupAccessFlow() }
+                        .show()
+                    return
+                }
+                advanceStartupAccessFlow()
+            }
+            else -> {
+                permissionFlowActive = false
+                permissionFlowStage = 0
+                App.log("Startup permission review completed: notifications=${notificationAccessGranted()}, runtimeMissing=${missingBlackBoxRuntimePermissions()}, allFiles=${fullStorageAccessGranted()}, overlay=${overlayAccessGranted()}, batteryExempt=${batteryOptimizationIgnored()}")
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (permissionFlowActive && requestCode == requestNotificationsCode) {
+            App.log("Notification permission result: ${grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED}")
+            advanceStartupAccessFlow()
+        } else if (permissionFlowActive && requestCode == requestRuntimeAccessCode) {
+            App.log("BlackBox runtime permission results: ${permissions.zip(grantResults.toList()).joinToString { (name, result) -> "$name=${result == PackageManager.PERMISSION_GRANTED}" }}")
+            advanceStartupAccessFlow()
+        }
+    }
+
+    private fun openNotificationSettings() {
+        try {
+            startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            })
+        } catch (t: Throwable) {
+            App.logThrowable("Open notification settings failed", t)
+            try {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+            } catch (nested: Throwable) {
+                App.logThrowable("Open app settings fallback failed", nested)
+            }
+        }
+    }
+
+    private fun accessSummary() {
+        val state = buildString {
+            append("Notifications: ").append(if (notificationAccessGranted()) "allowed" else "not allowed / Android system controlled").append('\n')
+            append("Floating window: ").append(if (overlayAccessGranted()) "allowed" else "not allowed").append('\n')
+            append("Battery optimization: ").append(if (batteryOptimizationIgnored()) "exempted" else "optimized (default)").append('\n')
+            append("Phone / call-log / legacy storage permissions missing: ").append(missingBlackBoxRuntimePermissions().joinToString().ifBlank { "none" }).append('\n')
+            append("All-files access: ").append(if (fullStorageAccessGranted()) "granted / not required on this Android version" else "not granted").append('\n')
+            append("Wake lock: declared; held only during screen recording\n")
+            append("Boot receiver: ").append(if (sp.getBoolean("auto_start_bubble", false)) "auto-start enabled" else "auto-start disabled")
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Permissions & background access")
+            .setMessage(state)
+            .setPositiveButton("Review missing access") { _, _ ->
+                permissionPromptedThisRun = false
+                checkStartupAccess(force = true)
+            }
+            .setNeutralButton("Close", null)
+        if (!notificationAccessGranted()) {
+            dialog.setNegativeButton("Notification settings") { _, _ -> openNotificationSettings() }
+        }
+        dialog.show()
+    }
+
+    private fun toggleBootAutoStart() {
+        val enabled = sp.getBoolean("auto_start_bubble", false)
+        if (enabled) {
+            sp.edit().putBoolean("auto_start_bubble", false).apply()
+            Toast.makeText(this, "Falcon Menu auto-start disabled", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!overlayAccessGranted()) {
+            AlertDialog.Builder(this)
+                .setTitle("Floating window required")
+                .setMessage("Allow Display over other apps first. Then enable boot auto-start from Permissions & background access.")
+                .setPositiveButton("Open settings") { _, _ ->
+                    try {
+                        startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    } catch (t: Throwable) {
+                        App.logThrowable("Open overlay settings for boot start failed", t)
+                    }
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+            return
+        }
+        sp.edit().putBoolean("auto_start_bubble", true).apply()
+        Toast.makeText(this, "Falcon Menu will start after reboot", Toast.LENGTH_LONG).show()
     }
 
     private fun setupGoogleServices() {
@@ -719,6 +1068,8 @@ class Main : Activity() {
             14 -> msg("Last 30 logs", App.read(File(App.dir, "log.txt")))
             15 -> engineHealth()
             16 -> shareDiagnostics()
+            17 -> accessSummary()
+            18 -> toggleBootAutoStart()
             else -> moveTaskToBack(true)
         }
     }
