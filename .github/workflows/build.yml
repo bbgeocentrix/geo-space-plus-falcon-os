@@ -56,26 +56,72 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        shell: bash
         run: |
-          # The Gradle project is built from engine/app, populated by patch.py.
-          if [ -n "${KEYSTORE_BASE64:-}" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > engine/app/release.keystore
-            {
-              printf 'storeFile=release.keystore\n'
-              printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
-              printf 'keyAlias=%s\n' "$KEY_ALIAS"
-              printf 'keyPassword=%s\n' "$KEY_PASSWORD"
-            } > engine/app/keystore.properties
-            echo "Using release keystore from GitHub Secrets"
-          elif [ -s engine/app/release.keystore ] && [ -s engine/app/keystore.properties ]; then
-            echo "Using committed release keystore and properties"
-          else
-            echo "ERROR: No release keystore. Configure KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD secrets."
-            exit 1
+          set -euo pipefail
+          mkdir -p engine/app
+
+          # Normalize line breaks/spaces commonly introduced when copying Base64.
+          if [[ -n "${KEYSTORE_BASE64:-}" ]]; then
+            KEY_B64="$(printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]')"
+            if [[ "$KEY_B64" =~ ^[A-Za-z0-9+/]*={0,2}$ ]] && (( ${#KEY_B64} % 4 == 0 )); then
+              if printf '%s' "$KEY_B64" | base64 --decode > engine/app/release.keystore 2>/dev/null \
+                  && [[ -s engine/app/release.keystore ]]; then
+                {
+                  printf 'storeFile=release.keystore\n'
+                  printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
+                  printf 'keyAlias=%s\n' "$KEY_ALIAS"
+                  printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+                } > engine/app/keystore.properties
+                echo "Using release keystore from GitHub Secrets"
+              else
+                echo "WARNING: KEYSTORE_BASE64 could not be decoded; checking repository fallback files."
+                rm -f engine/app/release.keystore
+              fi
+            else
+              echo "WARNING: KEYSTORE_BASE64 contains invalid Base64 characters or padding; checking repository fallback files."
+            fi
           fi
+
+          # This project already includes fallback signing files under app/.
+          if [[ ! -s engine/app/release.keystore || ! -s engine/app/keystore.properties ]]; then
+            if [[ -s app/release.keystore && -s app/keystore.properties ]]; then
+              cp app/release.keystore engine/app/release.keystore
+              cp app/keystore.properties engine/app/keystore.properties
+              echo "Using repository signing files from app/"
+            else
+              echo "ERROR: No valid signing keystore found. Set KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD GitHub Actions secrets, or provide app/release.keystore and app/keystore.properties."
+              exit 1
+            fi
+          fi
+
           chmod 600 engine/app/release.keystore engine/app/keystore.properties
           test -s engine/app/release.keystore
           test -s engine/app/keystore.properties
+
+      - name: Fix Android values resource filenames
+        run: |
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          values = Path("engine/app/src/main/res/values")
+          if values.exists():
+              for path in sorted(values.rglob("*")):
+                  if not path.is_file() or path.suffix.lower() == ".xml":
+                      continue
+                  # Android values resources must be XML files. Preserve the
+                  # resource by renaming only when its contents are valid XML.
+                  try:
+                      ET.parse(path)
+                  except ET.ParseError as exc:
+                      raise SystemExit(f"Invalid values resource XML: {path}: {exc}")
+                  target = path.with_suffix(".xml")
+                  if target.exists():
+                      raise SystemExit(f"Cannot rename {path}: {target} already exists")
+                  path.rename(target)
+                  print(f"Renamed Android values resource: {path} -> {target}")
+          PYCODE
 
       - name: Build ABI + universal APKs (release + ProGuard, no x86)
         run: |
