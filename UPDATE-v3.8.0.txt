@@ -1,0 +1,13 @@
+GEO-Space 3.8.0
+
+Changed files / වෙනස් කළ files
+ app/src/main/kotlin/.../Compat.kt (new)
+ app/src/main/kotlin/.../Main.kt, Importer.kt, App.kt, Engines.kt
+ app/build.gradle, VERSION.txt, PROJECT-INFO.txt, CRASH-FIX-NOTES.txt
+
+Updating GEO Space without "App not installed" / update කිරීම
+ Sign every build with the same key. If you add or change the GitHub
+ keystore secrets, the signature changes and the old app will not update.
+ හැම build එකකටම එකම key එක පාවිච්චි කරන්න.
+
+Status: not compiled or device-tested. තවම test කර නැත.
