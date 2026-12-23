@@ -15,3 +15,8 @@ See [docs/BUILD-QUALITY.md](docs/BUILD-QUALITY.md) for validation scope and devi
 
 See [`docs/UPDATED-FILES-AND-PATHS.md`](docs/UPDATED-FILES-AND-PATHS.md) for the full path inventory. The Falcon OS clone-launch image is `app/src/main/res/drawable-nodpi/falcon.jpg`; the host GEO-Space splash image is `app/src/main/res/drawable-nodpi/geo.jpg`.
 
+
+
+## V5 APK output handling
+
+The GitHub Actions workflow validates Gradle APK outputs before copying them into `dist/`. It will fail early with the original ZIP diagnostics if Gradle did not produce a valid APK. See `docs/APK-OUTPUT-FIX-V5.md`.
