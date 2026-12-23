@@ -1,17 +1,15 @@
-# Updated files (v3.6.0)
+# Updated files (v3.8.2)
+
+- `patch.py` — fix net::ERR_CACHE_MISS: cloned apps now pass the internet permission check
+- `app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/App.kt` — "Web page fix" switch now works
+
+## v3.8.1
 
 K/ = app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/
 
-Changed:
-- `K/Engines.kt` — extra launch modes, full multi-engine catalog + git refs
-- `K/Bubble.kt` — assistant-style floating menu, auto-hide, no forced app open
-- `K/Main.kt` — power modes (Perf/Eco/Light), About, Play removed, glass theme, folder ensure
-- `K/Store.kt` — internal + external GEO-Space folders, Downloads/OBB
-- `app/build.gradle` — versionCode 14, versionName 3.6.0
-- `VERSION.txt`, `PROJECT-INFO.txt`, `CRASH-FIX-NOTES.txt`, this file
+- `K/Bubble.kt` — fix crash: floating button service now calls startForeground()
+- `K/Main.kt` — Export report reads the real log (log.txt); clearer 32-bit message; mute no longer crashes under Do Not Disturb
+- `app/build.gradle` — builds armeabi-v7a, arm64-v8a and universal APKs; versionCode 17, versionName 3.8.1
+- `VERSION.txt`, this file
 
-`README.md` is unchanged (per project rule).
-
-Logos:
-- Host splash: `app/src/main/res/drawable-nodpi/geo.jpg`
-- Falcon / clone launch: `app/src/main/res/drawable-nodpi/falcon.jpg`
+Not compiled or device-tested.
