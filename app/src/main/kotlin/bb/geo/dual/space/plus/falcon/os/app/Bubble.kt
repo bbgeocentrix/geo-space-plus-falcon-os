@@ -7,6 +7,8 @@ import android.app.Service
 import android.content.Intent
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -17,6 +19,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.TextClock
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
@@ -30,6 +33,7 @@ import kotlin.math.abs
 class Bubble : Service() {
 
     private var wm: WindowManager? = null
+    private var torch = false
     private var bubble: TextView? = null
     private var panel: View? = null
     private var lp: WindowManager.LayoutParams? = null
@@ -180,34 +184,52 @@ class Bubble : Service() {
                 }
             })
         }
-        row("◈  Open GEO-Space") {
-            startActivity(
-                Intent(this, Main::class.java)
-                    .addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                    )
-            )
+        col.addView(TextClock(this).apply {
+            format24Hour = "GEO-Space  •  HH:mm:ss"
+            format12Hour = "GEO-Space  •  HH:mm:ss"
+            textSize = 15f
+            setTextColor(NEON)
+            setPadding(18, 8, 18, 8)
+        })
+        val info = TextView(this).apply {
+            textSize = 13f
+            setTextColor(NEON)
+            setPadding(18, 8, 18, 8)
+            visibility = View.GONE
         }
-        row("☰  Falcon menu") {
-            startActivity(
-                Intent(this, Main::class.java)
-                    .addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-                    )
-                    .putExtra("menu", true)
-            )
+        col.addView(info)
+        // Shown inside the list, so the running app is never paused.
+        fun infoRow(label: String, load: () -> String) {
+            col.addView(item(label) {
+                info.visibility = View.VISIBLE
+                info.text = "Loading…"
+                Thread {
+                    val result = try {
+                        load()
+                    } catch (t: Throwable) {
+                        App.logThrowable("Bubble $label failed", t)
+                        "Not available"
+                    }
+                    h.post { info.text = result }
+                }.start()
+            })
         }
-        row("📊  Status") {
-            startActivity(
-                Intent(this, Main::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .putExtra("status", true)
-            )
+        infoRow("📊  Status") { AppTools.status(this) }
+        infoRow("📱  Device info") {
+            "${Build.MANUFACTURER} ${Build.MODEL}\nAndroid ${Build.VERSION.RELEASE}\nRAM: ${AppTools.deviceRam(this)}"
         }
+        infoRow("📄  Crash log") { App.read(File(App.dir, "log.txt")).takeLast(1500).ifBlank { "Empty" } }
+        val awake = (lp!!.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) != 0
+        row(if (awake) "☀  Keep screen on: ON" else "☀  Keep screen on: OFF") {
+            lp!!.flags = lp!!.flags xor WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+            try {
+                wm!!.updateViewLayout(bubble, lp)
+            } catch (e: Exception) {
+                App.log("keep screen on: $e")
+            }
+        }
+        row(if (torch) "🔦  Flashlight: ON" else "🔦  Flashlight: OFF") { toggleTorch() }
+        row("☰  Falcon menu") { openPanel("menu", null) }
         val macroOn = File(App.dir, "macro.all").exists()
         row(if (macroOn) "🎮  Macro / game controls: ON" else "🎮  Macro / game controls: OFF") {
             background("Macro") {
@@ -246,12 +268,10 @@ class Bubble : Service() {
         }
 
         row("—  All settings  —") {}
-        for (title in Main.SETTINGS) row("⚙  $title") {
-            startActivity(
-                Intent(this, Main::class.java)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    .putExtra("action", title)
-            )
+        val inList = setOf("Status", "Device info", "Crash log", "Kill all apps", "Clear all cache")
+        for (title in Main.SETTINGS) if (title !in inList) row("⚙  $title") { openPanel("action", title) }
+        row("◈  Open GEO-Space home") {
+            startActivity(Intent(this, Main::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
 
         val scroll = ScrollView(this).apply {
@@ -281,6 +301,35 @@ class Bubble : Service() {
             App.log("bubble panel: $e")
             panel = null
         }
+    }
+
+    private fun toggleTorch() {
+        try {
+            val cameras = getSystemService(CAMERA_SERVICE) as CameraManager
+            val id = cameras.cameraIdList.firstOrNull {
+                cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return Toast.makeText(this, "No flashlight", Toast.LENGTH_SHORT).show()
+            cameras.setTorchMode(id, !torch)
+            torch = !torch
+        } catch (e: Exception) {
+            App.log("flashlight: $e")
+            Toast.makeText(this, "Flashlight is in use", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun openPanel(key: String, value: String?) {
+        val i = Intent(this, Panel::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (value == null) i.putExtra(key, true) else i.putExtra(key, value)
+        startActivity(i)
+    }
+
+    private fun item(label: String, action: () -> Unit) = TextView(this).apply {
+        text = label
+        textSize = 15f
+        setTextColor(0xffffffff.toInt())
+        setPadding(18, 16, 18, 16)
+        setOnClickListener { action() }
     }
 
     private fun background(name: String, job: () -> String) {

@@ -3,7 +3,6 @@ package bb.geo.dual.space.plus.falcon.os.app
 import android.content.Context
 import android.net.Uri
 import android.os.Build
-import android.os.Process
 import org.json.JSONObject
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.core.env.BEnvironment
@@ -22,14 +21,17 @@ object Importer {
         input.use { i -> out.outputStream().use { o -> i.copyTo(o, 65536) } }
     }
 
-    private fun is64(): Boolean =
-        if (Build.VERSION.SDK_INT >= 23) Process.is64Bit() else Build.CPU_ABI.contains("64")
+    /** CPU type of this GEO-Space process. */
+    @Suppress("DEPRECATION")
+    private fun abi(): String = Build.CPU_ABI
 
     /** Skip CPU splits that this GEO-Space process cannot load. */
     private fun wrongCpuSplit(name: String): Boolean {
         val n = name.lowercase().replace('-', '_')
-        if (n.contains("x86")) return true
-        return if (is64()) n.contains("armeabi") else n.contains("arm64")
+        val found = listOf("arm64_v8a", "armeabi_v7a", "armeabi", "x86_64", "x86")
+            .firstOrNull { n.contains(it) } ?: return false
+        val mine = abi().replace('-', '_')
+        return found != mine && !(found == "armeabi" && mine == "armeabi_v7a")
     }
 
     private fun checkCpu(apks: List<File>) {
@@ -41,11 +43,9 @@ object Importer {
             }
         }
         if (abis.isEmpty()) return
-        val ok = if (is64()) "arm64-v8a" in abis else abis.any { it.startsWith("armeabi") }
-        if (!ok) throw IOException(
-            if (is64()) "This is a 32-bit app. Install the armeabi-v7a build of GEO-Space to run it."
-            else "This is a 64-bit app. Install the arm64-v8a build of GEO-Space to run it."
-        )
+        val mine = abi()
+        if (mine in abis || (mine == "armeabi-v7a" && "armeabi" in abis)) return
+        throw IOException("This app has no $mine code (it has ${abis.joinToString()}), so it cannot run here.")
     }
 
     fun isSplitName(name: String): Boolean {

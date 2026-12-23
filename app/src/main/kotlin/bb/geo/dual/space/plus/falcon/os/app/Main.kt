@@ -47,7 +47,9 @@ import java.io.File
 import java.io.FileOutputStream
 
 /** GEO-Space + Falcon OS host (Kotlin). BlackBox virtual space — no work profile. */
-class Main : Activity() {
+open class Main : Activity() {
+    protected open val isPanel = false
+
     private val BG = 0xff050510.toInt()          // deep black-blue
     private val NEON = 0xff00bfff.toInt()        // neon blue
     private val ROYAL = 0xff1a237e.toInt()       // royal blue
@@ -75,13 +77,19 @@ class Main : Activity() {
         private val STYLES = arrayOf("Falcon", "Gaming", "Windows-like", "Ubuntu-like", "Apple-like")
         private const val OPEN = "bb.geo.OPEN_CLONE"
         /** Titles of menuItems(), shown in the floating button list. */
-        val SETTINGS = arrayOf("Clone apps", "Import files", "Multi run", "Update clones", "Task manager", "GEO folder", "Storage", "OS style", "Power mode", "Rotate", "Sound", "Network", "Display", "Device settings", "About GEO-Space", "Screenshot", "Record", "Permissions", "Boot start", "Engine", "Device info", "Crash log", "Export report", "App lock", "Kill all apps", "Clear all cache", "Clear all data", "Status", "Minimize")
+        val SETTINGS = arrayOf("Clone apps", "Import files", "Multi run", "Update clones", "Task manager", "GEO folder", "Storage", "OS style", "Sort apps", "Power mode", "Rotate", "Sound", "Network", "Display", "Device settings", "About GEO-Space", "Record", "Permissions", "Boot start", "Engine", "Device info", "Crash log", "Export report", "App lock", "Kill all apps", "Clear all cache", "Clear all data", "Status", "Minimize")
     }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         sp = getSharedPreferences("s", 0)
         ensureNotificationChannels()
+        if (isPanel) {
+            ready = true
+            setContentView(panelBackground())
+            runExtra(intent)
+            return
+        }
         applyPrefs()
         if (intent.action == OPEN) {
             ready = true
@@ -97,10 +105,23 @@ class Main : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) full()
+        if (hasFocus && !isPanel) full()
+    }
+
+    private fun panelBackground() = LinearLayout(this).apply {
+        gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        setBackgroundColor(0x66000000)
+        setPadding(0, 0, 0, dp(32))
+        addView(text("✕  Back to app", 15f, -1).apply {
+            background = glass()
+            setPadding(dp(20), dp(12), dp(20), dp(12))
+        })
+        setOnClickListener { finish() }
     }
 
     private fun applyPrefs() {
+        // A see-through screen must not change orientation (crashes on Android 8.0).
+        if (isPanel) return
         requestedOrientation = sp.getInt("rot", 10)
         val mode = sp.getInt("power_mode", if (sp.getBoolean("perf", false)) 0 else 1)
         val perf = mode == 0
@@ -222,7 +243,7 @@ class Main : Activity() {
             cloneLaunchPending = false
             cloneLaunchPaused = false
         }
-        if (ready && !cloneLaunchPending) {
+        if (ready && !cloneLaunchPending && !isPanel) {
             home()
             if (!permissionFlowActive && !permissionPromptedThisRun) {
                 Handler(Looper.getMainLooper()).post { checkStartupAccess() }
@@ -299,7 +320,19 @@ class Main : Activity() {
 
     private fun loadTiles(): List<Triple<VApp, String, Drawable>> =
         AppTools.list().map { Triple(it, label(it), icon(it)) }
-            .sortedByDescending { sp.getBoolean("pin_${it.first.key}", false) }
+            .sortedWith(order())
+
+    /** Pinned apps first, then by name or by last use. */
+    private fun order(): Comparator<Triple<VApp, String, Drawable>> =
+        compareByDescending<Triple<VApp, String, Drawable>> { sp.getBoolean("pin_${it.first.key}", false) }
+            .thenByDescending { if (sp.getBoolean("sort_recent", false)) sp.getLong("used_${it.first.key}", 0L) else 0L }
+            .thenBy { it.second.lowercase() }
+
+    private fun sortApps() = pick("Sort apps", arrayOf("By name", "Recently used")) {
+        sp.edit().putBoolean("sort_recent", it == 1).apply()
+        cache = cache.sortedWith(order())
+        home()
+    }
 
     private fun fill(holder: ScrollView) {
         val tiles = cache.filter { it.second.contains(query, true) }
@@ -324,6 +357,7 @@ class Main : Activity() {
     }
 
     private fun home() {
+        if (isPanel) return
         val l = column()
         l.addView(text("FALCON OS", if (sp.getInt("style", 0) == 1) 32f else 26f, -1))
         l.addView(TextClock(this).apply {
@@ -388,6 +422,7 @@ class Main : Activity() {
             scaleType = ImageView.ScaleType.FIT_CENTER
             contentDescription = "Falcon OS"
         }, dp(160), dp(160))
+        addView(text("GEO-Space", 28f, NEON))
         addView(text("FALCON OS", 22f, -1))
         addView(text(name, 16f, -1))
         addView(text(info, 12f, NEON))
@@ -408,11 +443,12 @@ class Main : Activity() {
         }
         val phoneApp = try { packageManager.getApplicationInfo(a.pkg, 0) } catch (_: Exception) { null }
         if (android.os.Process.is64Bit() && phoneApp?.nativeLibraryDir?.endsWith("/arm") == true) {
-            msg("32-bit app", "${label(a)} has only 32-bit code. Install the armeabi-v7a build of GEO-Space to run it.")
+            msg("32-bit app", "${label(a)} has only 32-bit code, so it cannot run in 64-bit GEO-Space on this phone.")
             return
         }
         if (cloneLaunchPending) return
         cloneLaunchPending = true
+        sp.edit().putLong("used_${a.key}", System.currentTimeMillis()).apply()
         cloneLaunchPaused = false
         val token = ++launchToken
         val name = label(a)
@@ -431,6 +467,11 @@ class Main : Activity() {
         Handler(Looper.getMainLooper()).postDelayed({
             Thread {
                 try {
+                    try {
+                        Store.ensureFolders(this)
+                    } catch (t: Throwable) {
+                        App.logThrowable("Create GEO-Space folders failed", t)
+                    }
                     AppTools.repairIfStale(a)
                     Engines.prepare(this, a, mode)
                     runOnUiThread {
@@ -735,7 +776,7 @@ class Main : Activity() {
             3 -> {
                 val i = Intent(this, Recorder::class.java).putExtra("code", resultCode).putExtra("data", data)
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-                moveTaskToBack(true)
+                if (isPanel) finish() else moveTaskToBack(true)
             }
             4 -> {
                 val key = iconTarget ?: return
@@ -822,6 +863,7 @@ class Main : Activity() {
             Triple("disk", "GEO folder", { folder() }),
             Triple("disk", "Storage", { storage() }),
             Triple("style", "OS style", { styles() }),
+            Triple("apps", "Sort apps", { sortApps() }),
             Triple("bolt", "Power mode", { mode() }),
             Triple("rotate", "Rotate", { orientation() }),
             Triple("sound", "Sound", { sound() }),
@@ -843,7 +885,7 @@ class Main : Activity() {
             Triple("disk", "Clear all cache", { clearAllCache() }),
             Triple("off", "Clear all data", { clearAllData() }),
             Triple("chip", "Status", { showStatus() }),
-            Triple("off", "Minimize", { moveTaskToBack(true); Unit })
+            Triple("off", "Minimize", { if (isPanel) finish() else moveTaskToBack(true); Unit })
         )
 
     private fun menu() {
@@ -979,7 +1021,7 @@ class Main : Activity() {
                     "2. Tap Open folder below, then Import from folder.\n" +
                     "3. Choose a Space.\n4. Tap the app on the home page to run it.\n\n" +
                     "Split APKs: use Add → Import and select the base APK and all its splits together.\n\n" +
-                    "32-bit app on a 64-bit phone: install the armeabi-v7a build of GEO-Space."
+                    "32-bit only apps cannot run on a 64-bit phone."
             )
             .setPositiveButton("Open folder") { _, _ -> folder() }
             .setNegativeButton("Close", null)
