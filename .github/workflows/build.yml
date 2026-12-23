@@ -14,19 +14,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
 
-      - name: Install platform + NDK
-        run: sdkmanager "platforms;android-35" "ndk;29.0.13846066"
+      - name: Install Android platform + NDK
+        run: |
+          sdkmanager --install \
+            "platforms;android-35" \
+            "ndk;29.0.13846066"
 
       - name: Read version
         id: ver
@@ -48,26 +51,31 @@ jobs:
           python3 patch.py engine
 
       - name: Setup release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          # Prefer GitHub Secrets (public repo). Fallback: committed keystore.properties + release.keystore
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > app/release.keystore
-            cat > app/keystore.properties << EOF
-          storeFile=release.keystore
-          storePassword=${{ secrets.KEYSTORE_PASSWORD }}
-          keyAlias=${{ secrets.KEY_ALIAS }}
-          keyPassword=${{ secrets.KEY_PASSWORD }}
-          EOF
-            # trim accidental indent from heredoc
-            sed -i 's/^          //' app/keystore.properties
-            echo "Using KEYSTORE from GitHub Secrets"
-          elif [ -f app/release.keystore ] && [ -f app/keystore.properties ]; then
-            echo "Using committed release.keystore + keystore.properties"
+          # The Gradle project is built from engine/app, populated by patch.py.
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > engine/app/release.keystore
+            {
+              printf 'storeFile=release.keystore\n'
+              printf 'storePassword=%s\n' "$KEYSTORE_PASSWORD"
+              printf 'keyAlias=%s\n' "$KEY_ALIAS"
+              printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+            } > engine/app/keystore.properties
+            echo "Using release keystore from GitHub Secrets"
+          elif [ -s engine/app/release.keystore ] && [ -s engine/app/keystore.properties ]; then
+            echo "Using committed release keystore and properties"
           else
-            echo "ERROR: No release keystore. Add Secrets or commit app/release.keystore"
+            echo "ERROR: No release keystore. Configure KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS and KEY_PASSWORD secrets."
             exit 1
           fi
-          ls -la app/release.keystore app/keystore.properties
+          chmod 600 engine/app/release.keystore engine/app/keystore.properties
+          test -s engine/app/release.keystore
+          test -s engine/app/keystore.properties
 
       - name: Build ABI + universal APKs (release + ProGuard, no x86)
         run: |
@@ -101,14 +109,14 @@ jobs:
           rm -f dist/*x86* dist/*x86_64* || true
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: GEO-Space-v${{ steps.ver.outputs.version_name }}-apks
           path: dist/*.apk
           if-no-files-found: error
 
       - name: Create / update GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.ver.outputs.tag }}
           name: GEO-Space v${{ steps.ver.outputs.version_name }}
