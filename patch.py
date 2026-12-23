@@ -185,17 +185,32 @@ if values.exists():
             raise SystemExit(f"Cannot rename {resource}: {target} already exists")
         resource.rename(target)
 assert not any("logs-sender-api" in p.read_text(errors="ignore") for p in e.rglob("*.java"))
-# Native Dobby prebuilts in this engine exist for ARM ABIs only.
-# Do not add x86/x86_64: Android.mk references Dobby/<abi>/libdobby.a,
-# and the x86 prebuilts are absent from the repository.
-for f in list((e/"Bcore").rglob("*.gradle*"))+list((e/"Bcore").rglob("Application.mk")):
-    lines=[]
-    for line in f.read_text().split("\n"):
-        if "abiFilters" in line:
-            line=re.sub(r",?\s*['\"]x86_64['\"]", "", line)
-            line=re.sub(r",?\s*['\"]x86['\"]", "", line)
-        if "APP_ABI" in line:
-            line=re.sub(r"\s+x86_64?\b", "", line)
-        lines.append(line)
-    f.write_text("\n".join(lines))
-print("patched OK (ARM-only native ABIs: arm64-v8a, armeabi-v7a; multi-split enabled)")
+# Build arm64-v8a, armeabi-v7a, x86 and x86_64. The Dobby prebuilts exist for ARM only,
+# so x86 builds leave out Dobby and the one hook that uses it (device property spoof).
+cpp = e/"Bcore/src/main/cpp"
+def swap(f, old, new):
+    s = f.read_text()
+    assert s.count(old) == 1, f"patch failed: {f.name}: {old}"
+    f.write_text(s.replace(old, new))
+mk = cpp/"Android.mk"
+swap(mk, "include $(CLEAR_VARS)\nLOCAL_MODULE := libdobby\nLOCAL_SRC_FILES := Dobby/$(TARGET_ARCH_ABI)/libdobby.a\ninclude $(PREBUILT_STATIC_LIBRARY)",
+     "ifneq ($(filter arm64-v8a armeabi-v7a,$(TARGET_ARCH_ABI)),)\ninclude $(CLEAR_VARS)\nLOCAL_MODULE := libdobby\nLOCAL_SRC_FILES := Dobby/$(TARGET_ARCH_ABI)/libdobby.a\ninclude $(PREBUILT_STATIC_LIBRARY)\nendif")
+swap(mk, "LOCAL_STATIC_LIBRARIES := libdobby xdl",
+     "LOCAL_STATIC_LIBRARIES := xdl\nifneq ($(filter arm64-v8a armeabi-v7a,$(TARGET_ARCH_ABI)),)\nLOCAL_STATIC_LIBRARIES += libdobby\nendif")
+spoof = cpp/"Utils/VirtualSpoof.cpp"
+swap(spoof, "void install_property_get_hook() {\n", "void install_property_get_hook() {\n#if defined(__arm__) || defined(__aarch64__)\n")
+s_ = spoof.read_text()
+end = s_.index("__attribute__((constructor))")
+head = s_[:end].rstrip()
+assert head.endswith("}")
+spoof.write_text(head[:-1] + "#endif\n}\n\n\n" + s_[end:])
+swap(cpp/"Application.mk", "APP_ABI := armeabi-v7a arm64-v8a", "APP_ABI := armeabi-v7a arm64-v8a x86 x86_64")
+sub(e/"Bcore/build.gradle", r"abiFilters 'arm64-v8a' , 'armeabi-v7a'", "abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64'")
+
+# The engine's CPU check only knew ARM libraries.
+abi = J/"utils/AbiUtils.java"
+swap(abi, 'if (name.startsWith("lib/arm64-v8a")) {', 'if (name.startsWith("lib/x86_64/")) {\n                    mLibs.add("x86_64");\n                } else if (name.startsWith("lib/x86/")) {\n                    mLibs.add("x86");\n                } else if (name.startsWith("lib/arm64-v8a")) {')
+swap(abi, 'return mLibs.contains("arm64-v8a");', 'return mLibs.contains(android.os.Build.CPU_ABI);')
+swap(abi, 'return mLibs.contains("armeabi") || mLibs.contains("armeabi-v7a");',
+     'return mLibs.contains(android.os.Build.CPU_ABI)\n                || (android.os.Build.CPU_ABI.startsWith("armeabi") && mLibs.contains("armeabi"));')
+print("patched OK (arm64-v8a, armeabi-v7a, x86, x86_64; multi-split enabled)")
