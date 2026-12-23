@@ -1,4 +1,4 @@
-GEO-Space + Falcon OS v3.0 — Full project
+GEO-Space + Falcon OS v3.0.2 — Full project
 =========================================
 Package: bb.geo.dual.space.plus.falcon.os.app
 Languages: Kotlin (host) · Gradle · BlackBox engine (Java/JNI at build time)
@@ -31,3 +31,7 @@ Additional quality tooling:
 - tools/verify_project.py
 - tools/verify_apks.sh
 - docs/BUILD-QUALITY.md
+
+Permission and startup management: Android notification prompt, missing-only phone/call-log and legacy-storage runtime requests from the pinned Bcore merged manifest, Android 11+ all-files special access, overlay special access, optional battery-optimization exemption, wake-lock-controlled screen recording, and opt-in boot receiver.
+
+BlackBox engine: the existing pinned NewBlackbox/Bcore integration is already included by the GitHub Actions workflow. No extra third-party BlackBox fork or unverified native library was added; doing so without a compatible API/build test could destabilize the virtual engine.

@@ -64,3 +64,22 @@ Build quality additions
 - GitHub Actions uploads BUILD-VERIFICATION.txt with the APK artifacts.
 - Falcon Control Center now includes Engine health check and consent-based
   Export diagnostics actions. No third-party runtime dependencies were added.
+
+Permission and startup update (2026-12-23)
+-----------------------------------------
+- Added POST_NOTIFICATIONS declaration and startup notification-channel setup.
+- Added one-per-process startup review for missing notification, overlay and optional battery-exemption access. Granted items are omitted from later checks.
+- Added optional boot auto-start for the Falcon floating menu; default is OFF and requires the user to enable it.
+- Added WAKE_LOCK and a bounded partial wake lock only during active screen recording.
+- Added checks and user-confirmed request flows for the phone/call-log and all-files permissions already declared by the pinned Bcore manifest; WRITE_CALL_LOG is not requested. APK import still uses ACTION_OPEN_DOCUMENT.
+- Existing pinned BlackBox :Bcore engine is retained; no unrelated third-party runtime library added.
+
+
+Permission / boot integration (v3.0.2)
+--------------------------------------
+- Requests only currently missing runtime permissions that are present in the merged APK manifest.
+- Phone/call-log and legacy-storage permissions originate from the pinned Bcore manifest.
+- Android 13+ owns the first notification prompt for this target-SDK 28 build; the app provides a notification-settings link if it was denied earlier.
+- All-files, overlay, and battery-exemption access each require a separate user-confirmed settings action.
+- Boot auto-start is opt-in and only starts the floating menu if overlay permission remains enabled.
+- WAKE_LOCK is bounded to the active screen-recording service.

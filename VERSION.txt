@@ -1,16 +1,13 @@
 GEO-Space + Falcon OS
-Version: 3.0 (build 6)
+Version: 3.0.2 (build 8)
 Package: bb.geo.dual.space.plus.falcon.os.app
 Company: GEOCENTRIX-LK
 Owner: BIG BOSS
 
-Languages
-- Host app: 100% Kotlin (no Java sources)
-- Build: Gradle + Kotlin Android plugin
-- Engine: NewBlackbox/BlackBox (Java/JNI — fetched at CI build)
-
-Version 3.0 highlights
-- Full Kotlin rewrite of App / Main / GameTools / Recorder / Bubble
-- Multi-split APKS/XAPK, storage limit, crash log, game controls
-- Screen record, floating bubble, 5 OS styles, ProGuard, release signing
-- ABI: armeabi-v7a + arm64-v8a + universal (no x86)
+Version 3.0.2 highlights
+- Keeps the pinned BlackBox Bcore virtual engine; no unverified substitute runtime added.
+- Startup permission review asks only for missing declared runtime permissions and separately confirms special app access.
+- Android controls the initial notification prompt for this legacy target-SDK build; notification settings remain available in the permission summary.
+- Optional user-enabled boot auto-start for the Falcon floating menu.
+- WAKE_LOCK is used only while screen recording and is released when recording stops.
+- ABI: armeabi-v7a + arm64-v8a + universal (no x86).
