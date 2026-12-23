@@ -26,3 +26,8 @@ geo space/
         └── res/ (drawable, drawable-nodpi logos, xml)
 
 No Java under src/main/java — host is Kotlin only.
+
+Additional quality tooling:
+- tools/verify_project.py
+- tools/verify_apks.sh
+- docs/BUILD-QUALITY.md

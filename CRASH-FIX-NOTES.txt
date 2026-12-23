@@ -1,0 +1,66 @@
+GEO-Space + Falcon OS - runtime diagnostics and launch fixes
+============================================================
+
+This update keeps the existing repository layout and current feature set.
+
+Changes
+-------
+1. app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/App.kt
+   - Tracks whether BlackBox attach/create completed.
+   - Stops the UI from trying clone operations when the virtual engine failed
+     to initialize.
+   - Writes full Java exception stack traces and nested causes to the local
+     log instead of storing only Throwable.toString().
+   - Keeps the log bounded and local; no remote crash-log upload is enabled.
+   - Isolates Falcon GameTools lifecycle callback failures.
+
+2. app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Main.kt
+   - Host startup splash displays only the GEO-Space logo.
+   - Cloned-app launch displays the Falcon OS logo while the virtual launch
+     request is made.
+   - Reports engine-not-ready, missing launch activity, and launch exceptions
+     more clearly.
+   - Records full stack traces for clone, install, split-copy, and GMS setup
+     exceptions.
+   - Avoids showing an empty clone-app picker when there are no launchable
+     installed apps.
+
+3. app/src/main/AndroidManifest.xml
+   - Preserves the existing cleartext-traffic policy while explicitly
+     resolving the dependency manifest merger conflict.
+   - Removes the deprecated source-manifest extractNativeLibs attribute;
+     native library packaging remains configured in Gradle.
+
+Security note
+-------------
+The patch script continues to disable the upstream custom Entry.attach() code
+which loads an inject.so file from a cloned app's private files directory for
+a hard-coded package. This is a custom native-library injection callback, not
+required for normal BlackBox install/launch operations. It remains disabled.
+Remote log sending also remains disabled; crash logs are kept locally.
+
+Known limitation
+----------------
+The supplied screenshot shows a Chromium/HttpEngine native stack trace inside
+Android's /apex/com.android.tethering/lib64/libhttpengine.so, plus a generic
+BackgroundExecutor wrapper exception. It does not include the root Java cause,
+crashed cloned-app package, or full native tombstone. These changes preserve the
+full Java exception for the next reproduction, but do not claim to repair a
+specific Android system HttpEngine defect without the complete device logcat.
+
+For a complete device-side log, connect the phone with USB debugging, reproduce
+one clone launch, then run:
+
+  adb logcat -c
+  adb logcat -v threadtime > geo-space-crash-log.txt
+
+Stop the log capture after the crash and share geo-space-crash-log.txt. This
+file may contain device/app information; review it before sharing publicly.
+
+Build quality additions
+-----------------------
+- tools/verify_project.py performs dependency-free source preflight checks.
+- tools/verify_apks.sh verifies APK signatures and package identity after build.
+- GitHub Actions uploads BUILD-VERIFICATION.txt with the APK artifacts.
+- Falcon Control Center now includes Engine health check and consent-based
+  Export diagnostics actions. No third-party runtime dependencies were added.
