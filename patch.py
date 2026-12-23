@@ -129,6 +129,35 @@ repl = '''        String[] geoOwn = BEnvironment.getAppLibDir(ai.packageName).li
             ai.nativeLibraryDir'''
 pmc.write_text(s.replace(anchor, repl, 1))
 
+# 6) WebView net::ERR_CACHE_MISS: WebView blocks all loads when the INTERNET check is denied.
+NET = '''String geoPerm = (String) args[0];
+            if ("android.permission.INTERNET".equals(geoPerm)
+                    || "android.permission.ACCESS_NETWORK_STATE".equals(geoPerm)) {
+                return PackageManager.PERMISSION_GRANTED;
+            }
+            '''
+def grant(f, cls):
+    s = f.read_text()
+    pat = r'(class ' + cls + r' extends MethodHook \{.*?Object\[\] args\) throws Throwable \{\s*)'
+    s, n = re.subn(pat, lambda m: m.group(1) + NET, s, count=1, flags=re.S)
+    assert n == 1, f"network permission anchor missing: {cls}"
+    f.write_text(s)
+ipm = J/"fake/service/IPackageManagerProxy.java"
+grant(ipm, "SimpleAudioPermissionHook")
+grant(ipm, "CheckSelfPermission")
+iam = J/"fake/service/IActivityManagerProxy.java"
+grant(iam, "checkPermission")
+# Android 15+ asks through checkPermissionForDevice
+sub(iam, r'@ProxyMethod\("checkUriPermission"\)', '''@ProxyMethod("checkPermissionForDevice")
+    public static class GeoCheckPermissionForDevice extends MethodHook {
+        @Override
+        protected Object hook(Object who, Method method, Object[] args) throws Throwable {
+            ''' + NET + '''return method.invoke(who, args);
+        }
+    }
+
+    @ProxyMethod("checkUriPermission")''')
+
 shutil.rmtree(e/"app"); shutil.copytree("app",e/"app")
 # Android resource merger accepts values resources only as .xml files.
 # Rename a mis-suffixed but well-formed XML resource without discarding it.

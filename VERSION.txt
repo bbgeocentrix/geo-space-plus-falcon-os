@@ -1,10 +1,10 @@
 GEO-Space + Falcon OS
-Version: 3.8.0 (build 16)
+Version: 3.8.2 (build 18)
 Package: bb.geo.dual.space.plus.falcon.os.app
 Company: GEOCENTRIX-LK
 Owner: BIG BOSS
 
-New in 3.8.0
+New in 3.8.1
 - Compatibility check per cloned app (Android version, CPU, 16 KB pages).
 - Import now explains when an app needs a newer Android version.
 - Update clones: refresh clones from newer apps on the phone.
