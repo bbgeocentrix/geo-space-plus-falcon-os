@@ -131,12 +131,21 @@ jobs:
                   print(f"Renamed Android values resource: {path} -> {target}")
           PYCODE
 
-      - name: Build ABI + universal APKs (release + ProGuard, no x86)
+      - name: Build release APK (fail on Gradle errors and preserve full log)
+        shell: bash
         run: |
-          cd engine
-          chmod +x gradlew
-          # Release = minifyEnabled true + proguard-rules.pro
-          ./gradlew :app:assembleRelease --stacktrace --no-daemon 2>&1 | tee ../gradle-build.log
+          set -Eeuo pipefail
+          test -x engine/gradlew || chmod +x engine/gradlew
+          echo "Gradle wrapper: $(engine/gradlew --version | grep -m1 'Gradle ' || true)"
+          echo "Requested task: :app:assembleRelease"
+          # pipefail is essential: without it, tee can hide a failed Gradle build
+          # and the next step misleadingly reports that Gradle produced no APKs.
+          (
+            cd engine
+            ./gradlew :app:assembleRelease --stacktrace --no-daemon --console=plain
+          ) 2>&1 | tee gradle-build.log
+          echo "Gradle release task completed successfully. APK outputs:"
+          find engine/app/build/outputs -type f -maxdepth 8 -printf '%p (%s bytes)\n' 2>/dev/null || true
 
       - name: Collect & validate APKs
         shell: bash
@@ -147,8 +156,11 @@ jobs:
 
           mapfile -t candidates < <(find engine/app/build/outputs/apk -type f -name '*.apk' -print 2>/dev/null | sort)
           if (( ${#candidates[@]} == 0 )); then
-            echo "ERROR: Gradle produced no APK files. Build output tree follows:"
-            find engine/app/build/outputs -maxdepth 6 -type f -printf '%p (%s bytes)\n' 2>/dev/null || true
+            echo "ERROR: The release task completed but no APK was found in engine/app/build/outputs/apk."
+            echo "Complete Android build output tree follows:"
+            find engine/app/build/outputs -maxdepth 10 -print 2>/dev/null || true
+            echo "Gradle build log tail follows:"
+            tail -n 160 gradle-build.log 2>/dev/null || true
             exit 1
           fi
 
