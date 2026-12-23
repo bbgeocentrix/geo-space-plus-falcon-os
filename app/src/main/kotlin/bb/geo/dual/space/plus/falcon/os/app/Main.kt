@@ -23,12 +23,10 @@ import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.view.Window
-import android.view.animation.AlphaAnimation
 import android.widget.EditText
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -113,21 +111,23 @@ class Main : Activity() {
 
     private fun splash() {
         val l = column().apply { gravity = android.view.Gravity.CENTER }
-        for (r in intArrayOf(R.drawable.geo, R.drawable.falcon)) {
-            l.addView(ImageView(this).apply { setImageResource(r) }, dp(170), dp(170))
-        }
-        val t = text("GEO-Space  •  FALCON OS\nDeveloper: BIG BOSS\nGEOCENTRIX-LK", 17f, -1)
-        l.addView(t)
-        t.startAnimation(AlphaAnimation(1f, 0.35f).apply {
-            duration = 600
-            repeatCount = -1
-            repeatMode = AlphaAnimation.REVERSE
-        })
-        l.addView(ProgressBar(this))
+        // The host startup splash is GEO-Space only. Falcon OS is shown when
+        // opening a cloned app, not on the host application's own splash.
+        l.addView(ImageView(this).apply {
+            setImageResource(R.drawable.geo)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "GEO-Space"
+        }, dp(190), dp(190))
         setContentView(l)
         Handler(Looper.getMainLooper()).postDelayed({
             ready = true
             home()
+            if (!App.engineReady) {
+                msg(
+                    "Virtual engine not ready",
+                    App.engineError ?: "BlackBox initialization did not complete. Open Falcon Menu → Crash log for details."
+                )
+            }
             if (intent.getBooleanExtra("menu", false)) menu()
         }, 1400)
     }
@@ -153,10 +153,14 @@ class Main : Activity() {
     private fun used() = sizeOf(File(applicationInfo.dataDir))
     private fun limit() = sp.getInt("quota", 1024) * 1048576L
 
-    private fun apps(): List<ApplicationInfo> = try {
-        BlackBoxCore.get().getInstalledApplications(0, 0)
-    } catch (t: Throwable) {
-        App.log("list: $t"); emptyList()
+    private fun apps(): List<ApplicationInfo> {
+        if (!App.engineReady) return emptyList()
+        return try {
+            BlackBoxCore.get().getInstalledApplications(0, 0)
+        } catch (t: Throwable) {
+            App.logThrowable("List virtual apps failed", t)
+            emptyList()
+        }
     }
 
     private fun home() {
@@ -198,15 +202,52 @@ class Main : Activity() {
     }
 
     private fun launch(pkg: String) {
+        if (!App.engineReady) {
+            msg(
+                "Virtual engine unavailable",
+                App.engineError ?: "Restart GEO-Space and check Falcon Menu → Crash log."
+            )
+            return
+        }
         if (used() > limit()) {
             msg("Storage limit", "Over the limit. Remove an app or raise it.\nසීමාව ඉක්මවා ඇත.")
             return
         }
-        try {
-            if (!BlackBoxCore.get().launchApk(pkg, 0)) msg("Launch failed", pkg)
-        } catch (t: Throwable) {
-            App.log("launch $pkg: $t"); msg("Launch failed", "$t")
+
+        // Falcon OS branding is used as a short launch screen for cloned apps.
+        val loading = column().apply {
+            gravity = android.view.Gravity.CENTER
+            addView(ImageView(this@Main).apply {
+                setImageResource(R.drawable.falcon)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                contentDescription = "Falcon OS"
+            }, dp(190), dp(190))
+            addView(text("Starting cloned app…", 14f, NEON))
         }
+        setContentView(loading)
+        Handler(Looper.getMainLooper()).postDelayed({
+            try {
+                val launched = BlackBoxCore.get().launchApk(pkg, 0)
+                if (!launched) {
+                    home()
+                    msg("Launch failed", "No launchable activity was found for $pkg.")
+                    return@postDelayed
+                }
+                App.log("Launch requested: $pkg")
+                // If no virtual activity takes focus, restore the host UI and
+                // report a useful error instead of leaving the Falcon screen up.
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (!isFinishing && !isDestroyed && hasWindowFocus()) {
+                        home()
+                        msg("App did not open", "The virtual engine accepted the launch request for $pkg, but the cloned app did not open. Check Crash log and send the complete log for diagnosis.")
+                    }
+                }, 6_000)
+            } catch (t: Throwable) {
+                App.logThrowable("Launch cloned app failed: $pkg", t)
+                home()
+                msg("Launch error", t.message ?: t.javaClass.name)
+            }
+        }, 300)
     }
 
     private fun appMenu(pkg: String, label: String) {
@@ -233,7 +274,8 @@ class Main : Activity() {
                     }
                 }
             } catch (t: Throwable) {
-                App.log("$t"); home()
+                App.logThrowable("Virtual app menu failed: $pkg", t)
+                home()
             }
         }
     }
@@ -247,17 +289,25 @@ class Main : Activity() {
     }
 
     private fun installed() {
+        if (!App.engineReady) {
+            msg("Virtual engine unavailable", App.engineError ?: "Check Crash log and restart GEO-Space.")
+            return
+        }
         val pm = packageManager
         val list = pm.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
         ).filter { it.activityInfo.packageName != packageName }.toMutableList()
         Collections.sort(list, ResolveInfo.DisplayNameComparator(pm))
+        if (list.isEmpty()) {
+            msg("No apps found", "No launchable installed apps are available to clone on this device.")
+            return
+        }
         val names = Array(list.size) { list[it].loadLabel(pm).toString() }
         pick("Clone app", names) { w ->
             val a = list[w].activityInfo.applicationInfo
             var need = File(a.sourceDir).length()
             a.splitSourceDirs?.forEach { need += File(it).length() }
-            if (fits(need)) work { BlackBoxCore.get().installPackageAsUser(a.packageName, 0) }
+            if (fits(need)) work("Clone app") { BlackBoxCore.get().installPackageAsUser(a.packageName, 0) }
         }
     }
 
@@ -267,17 +317,23 @@ class Main : Activity() {
         return false
     }
 
-    private fun work(job: () -> InstallResult) {
-        Toast.makeText(this, "Installing… ⏳", Toast.LENGTH_SHORT).show()
+    private fun work(label: String = "Background task", job: () -> InstallResult) {
+        if (!App.engineReady) {
+            msg("Virtual engine unavailable", App.engineError ?: "Restart GEO-Space and check Crash log.")
+            return
+        }
+        Toast.makeText(this, "$label… ⏳", Toast.LENGTH_SHORT).show()
         Thread {
             val out = try {
-                val r = job()
-                if (r.success) "Installed ✅" else "Failed ❌ ${r.msg}"
+                val result = job()
+                if (result.success) "$label complete ✅" else "$label failed ❌ ${result.msg}"
             } catch (t: Throwable) {
-                "Failed ❌ ${t.message}"
+                App.logThrowable("$label failed", t)
+                "$label failed ❌ ${t.cause?.message ?: t.message ?: t.javaClass.simpleName}"
             }
             App.log(out)
             runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 Toast.makeText(this, out, Toast.LENGTH_LONG).show()
                 home()
             }
@@ -302,7 +358,7 @@ class Main : Activity() {
     }
 
     private fun importFile(u: Uri) {
-        work {
+        work("Import app") {
             val pkg = File(cacheDir, "in.pkg")
             val dir = File(cacheDir, "split_in")
             deleteTree(dir)
@@ -349,7 +405,7 @@ class Main : Activity() {
                             FileInputStream(a).use { copy(it, dest) }
                             dest.setReadOnly()
                         } catch (e: Exception) {
-                            App.log("split copy $e")
+                            App.logThrowable("Split APK copy failed: ${a.name}", e)
                         }
                     }
                 }
@@ -447,13 +503,39 @@ class Main : Activity() {
         d.show()
     }
 
+    private fun setupGoogleServices() {
+        if (!App.engineReady) {
+            msg("Virtual engine unavailable", App.engineError ?: "Restart GEO-Space and check Crash log.")
+            return
+        }
+        try {
+            val core = BlackBoxCore.get()
+            if (!core.isSupportGms()) {
+                App.log("GMS setup unavailable: this BlackBox engine build reports no GMS support")
+                msg(
+                    "Google services unavailable",
+                    "The current BlackBox engine reports that Google Mobile Services are not supported on this build. This is an engine capability issue, not a Play Store installation issue."
+                )
+                return
+            }
+            if (core.isInstallGms(0)) {
+                msg("Google services", "Google Mobile Services are already installed in the virtual space.")
+                return
+            }
+            work("Google Play services setup") { core.installGms(0) }
+        } catch (t: Throwable) {
+            App.logThrowable("Google Play services setup failed", t)
+            msg("Google services error", t.message ?: t.javaClass.name)
+        }
+    }
+
     private fun act(n: Int) {
         when (n) {
             0 -> installed()
             1 -> startActivityForResult(
                 Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), 2
             )
-            2 -> work { BlackBoxCore.get().installGms(0) }
+            2 -> setupGoogleServices()
             3 -> pick("OS style", STYLES) { w ->
                 sp.edit().putInt("style", w).commit()
                 home()
@@ -555,7 +637,7 @@ class Main : Activity() {
                 FileOutputStream(f).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
                 msg("Saved", f.path)
             } catch (e: Exception) {
-                App.log("shot $e")
+                App.logThrowable("Screenshot save failed", e)
             }
         }, 400)
     }
