@@ -380,7 +380,7 @@ class Main : Activity() {
         }
         val phoneApp = try { packageManager.getApplicationInfo(a.pkg, 0) } catch (_: Exception) { null }
         if (android.os.Process.is64Bit() && phoneApp?.nativeLibraryDir?.endsWith("/arm") == true) {
-            msg("32-bit app", "${label(a)} has only 32-bit code, so it cannot run on this 64-bit phone build.")
+            msg("32-bit app", "${label(a)} has only 32-bit code. Install the armeabi-v7a build of GEO-Space to run it.")
             return
         }
         if (cloneLaunchPending) return
@@ -930,7 +930,12 @@ Optional HMS packages can still be cloned if already on the device."""
     private fun sound() {
         val a = getSystemService(AUDIO_SERVICE) as AudioManager
         pick("Media volume", arrayOf("Volume slider", "Mute", "Unmute")) { w ->
-            a.adjustStreamVolume(3, if (w == 0) 0 else if (w == 1) -100 else 100, 1)
+            try {
+                a.adjustStreamVolume(3, if (w == 0) 0 else if (w == 1) -100 else 100, 1)
+            } catch (t: SecurityException) {
+                App.logThrowable("Volume change blocked", t)
+                Toast.makeText(this, "Blocked by Do Not Disturb", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -1339,7 +1344,7 @@ Optional HMS packages can still be cloned if already on the device."""
                         appendLine("Virtual apps: ${if (App.engineReady) AppTools.list().size else "unavailable"}")
                         appendLine("RAM available: ${mem.availMem / 1048576} / ${mem.totalMem / 1048576} MB")
                         appendLine("\n--- Local crash log ---\n")
-                        appendLine(App.read(File(App.dir, "full.log")))
+                        appendLine(App.read(File(App.dir, "log.txt")))
                     }
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"

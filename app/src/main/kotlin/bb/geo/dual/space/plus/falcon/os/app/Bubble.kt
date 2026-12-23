@@ -1,5 +1,8 @@
 package bb.geo.dual.space.plus.falcon.os.app
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.graphics.PixelFormat
@@ -38,6 +41,25 @@ class Bubble : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Required within seconds of startForegroundService(), otherwise Android kills GEO-Space.
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                getSystemService(NotificationManager::class.java).createNotificationChannel(
+                    NotificationChannel("bubble", "Falcon bubble", NotificationManager.IMPORTANCE_LOW)
+                )
+                startForeground(
+                    8,
+                    Notification.Builder(this, "bubble")
+                        .setContentTitle("Falcon floating button")
+                        .setSmallIcon(android.R.drawable.ic_menu_view)
+                        .build()
+                )
+            } catch (t: Throwable) {
+                App.logThrowable("Bubble foreground start failed", t)
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
         if (bubble != null) return START_STICKY
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         bubble = TextView(this).apply {
