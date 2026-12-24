@@ -77,7 +77,7 @@ open class Main : Activity() {
         private val STYLES = arrayOf("Falcon", "Gaming", "Windows-like", "Ubuntu-like", "Apple-like")
         private const val OPEN = "bb.geo.OPEN_CLONE"
         /** Titles of menuItems(), shown in the floating button list. */
-        val SETTINGS = arrayOf("Clone apps", "Import files", "Multi run", "Update clones", "Task manager", "GEO folder", "Storage", "OS style", "Sort apps", "Power mode", "Rotate", "Sound", "Network", "Display", "Device settings", "About GEO-Space", "Record", "Permissions", "Boot start", "Engine", "Device info", "Crash log", "Export report", "App lock", "Kill all apps", "Clear all cache", "Clear all data", "Status", "Minimize")
+        val SETTINGS = arrayOf("Clone apps", "Import files", "Multi run", "Update clones", "Task manager", "GEO folder", "Storage", "OS style", "Sort apps", "Power mode", "Rotate", "Sound", "Network", "Display", "Device settings", "Record", "Permissions", "Boot start", "Engine", "Device info", "Crash log", "Export report", "App lock", "Kill all apps", "Clear all cache", "Clear all data", "Status", "Minimize")
     }
 
     override fun onCreate(b: Bundle?) {
@@ -1154,7 +1154,6 @@ open class Main : Activity() {
             Triple("net", "Network", { network() }),
             Triple("style", "Display", { go(Settings.ACTION_DISPLAY_SETTINGS) }),
             Triple("gear", "Device settings", { go(Settings.ACTION_SETTINGS) }),
-            Triple("style", "About GEO-Space", { about() }),
             Triple("bubble", "Float button", { floating() }),
             Triple("shot", "Screenshot", { shot() }),
             Triple("file", "Record", { record() }),
