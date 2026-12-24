@@ -1472,7 +1472,7 @@ open class Main : Activity() {
     private fun shareDiagnostics() {
         AlertDialog.Builder(this)
             .setTitle("Export diagnostics?")
-            .setMessage("The report includes Android/device details, virtual-engine status, installed virtual-app count and local crash logs. Review it before sharing; logs may contain app package names and file paths.")
+            .setMessage("The report includes Android/device details, virtual-engine status, installed virtual-app count local crash logs and the system log of your cloned apps. Review it before sharing; logs may contain app names, file paths, web addresses or account details.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Continue") { _, _ ->
                 try {
@@ -1491,6 +1491,8 @@ open class Main : Activity() {
                         appendLine("RAM available: ${mem.availMem / 1048576} / ${mem.totalMem / 1048576} MB")
                         appendLine("\n--- Local crash log ---\n")
                         appendLine(App.read(File(App.dir, "log.txt")))
+                        appendLine("\n--- System log of GEO-Space and cloned apps ---\n")
+                        appendLine(systemLog())
                     }
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
@@ -1506,6 +1508,14 @@ open class Main : Activity() {
     }
 
     
+    /** Android only returns this app's own entries, which include crashes of cloned apps. */
+    private fun systemLog(): String = try {
+        val p = Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-t", "1500", "*:W"))
+        p.inputStream.bufferedReader().use { it.readText() }.takeLast(60_000)
+    } catch (t: Throwable) {
+        "Not available: ${t.message}"
+    }
+
     private fun about() {
         val body = buildString {
             appendLine("GEO Space  •  Falcon OS")
