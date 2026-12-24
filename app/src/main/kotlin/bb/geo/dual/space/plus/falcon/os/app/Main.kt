@@ -643,7 +643,13 @@ open class Main : Activity() {
                         if (GameTools.enabled(a.pkg)) GameTools.cfg(a.pkg, "on").delete()
                         else App.write(GameTools.cfg(a.pkg, "on"), "1")
                         BlackBoxCore.get().stopPackage(a.pkg, a.userId)
-                        Toast.makeText(this, "Game controls updated", Toast.LENGTH_SHORT).show()
+                        try {
+                            val i = Intent(this, Bubble::class.java).putExtra("game", true)
+                            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+                        } catch (t: Throwable) {
+                            App.logThrowable("Start bubble for game controls", t)
+                        }
+                        Toast.makeText(this, "Game controls updated — use floating 🎮 icon", Toast.LENGTH_LONG).show()
                     }
                     8 -> shortcut(a)
                     9 -> rename(a)
@@ -1404,6 +1410,7 @@ open class Main : Activity() {
     }
 
     private fun floating() {
+        // Floating button + game-control icon (overlay)
         if (!overlayAccessGranted()) {
             startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
         } else {

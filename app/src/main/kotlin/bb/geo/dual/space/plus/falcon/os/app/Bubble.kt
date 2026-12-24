@@ -20,7 +20,10 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextClock
+import android.widget.ImageView
 import android.widget.TextView
+import android.widget.FrameLayout
+import android.view.ViewGroup
 import android.widget.Toast
 import java.io.File
 import kotlin.math.abs
@@ -41,6 +44,11 @@ class Bubble : Service() {
     private val h = Handler(Looper.getMainLooper())
     private var hideRunnable: Runnable? = null
     private val NEON = 0xff00bfff.toInt()
+    private var gameChip: ImageView? = null
+    private var gameChipLp: WindowManager.LayoutParams? = null
+    private var padLayer: FrameLayout? = null
+    private var padVisible = false
+    private var gameCtrlVisible = true
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -67,6 +75,7 @@ class Bubble : Service() {
         val game = intent?.getBooleanExtra("game", false) == true
         if (bubble != null) {
             if (game) showStats()
+            showGameControlChip()
             return START_STICKY
         }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -139,6 +148,11 @@ class Bubble : Service() {
             wm!!.addView(bubble, lp)
             scheduleAutoHide()
             if (game || getSharedPreferences("s", 0).getBoolean("stats", false)) showStats()
+            // Always show game-control floating icon when overlay is allowed
+            showGameControlChip()
+            if (game || File(App.dir, "macro.all").exists() || getSharedPreferences("s", 0).getBoolean("pad", false)) {
+                // Ready gamepad layer toggled from the chip
+            }
         } catch (e: Exception) {
             App.log("bubble: $e")
             stopSelf()
@@ -301,6 +315,14 @@ class Bubble : Service() {
             if (on) showStats() else hideStats()
         }
         row("☰  Falcon menu") { openPanel("menu", null) }
+        row(if (padVisible) "🎛  On-screen gamepad: ON" else "🎛  On-screen gamepad: OFF") {
+            if (padVisible) hidePad() else showPad()
+            dismissPanel()
+        }
+        row(if (gameChip != null) "🎮  Game control icon: ON" else "🎮  Game control icon: OFF") {
+            if (gameChip != null) hideGameControlChip() else showGameControlChip()
+            dismissPanel()
+        }
         val macroOn = File(App.dir, "macro.all").exists()
         row(if (macroOn) "🎮  Macro / game controls: ON" else "🎮  Macro / game controls: OFF") {
             background("Macro") {
@@ -424,7 +446,227 @@ class Bubble : Service() {
         panelLp = null
     }
 
+    
+    /** Floating game-control icon (vector) — always visible next to the main bubble when possible. */
+    private fun showGameControlChip() {
+        if (wm == null || gameChip != null) return
+        try {
+            val type = if (Build.VERSION.SDK_INT >= 26)
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else
+                @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+            val chip = ImageView(this).apply {
+                setImageResource(R.drawable.gamepad)
+                setPadding(22, 22, 22, 22)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(0xee1a237e.toInt(), 0xee7c4dff.toInt())
+                ).apply {
+                    cornerRadius = 100f
+                    setStroke(3, NEON)
+                }
+                alpha = 0.95f
+                contentDescription = "Game controls"
+                setOnClickListener {
+                    if (padVisible) hidePad() else showPad()
+                }
+                setOnLongClickListener {
+                    // Open game tools quick menu
+                    Toast.makeText(
+                        this@Bubble,
+                        if (padVisible) "Gamepad ON — tap icon to hide" else "Gamepad OFF — tap icon to show",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    true
+                }
+            }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                type,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT
+            ).apply {
+                gravity = Gravity.TOP or Gravity.END
+                x = 16
+                y = 320
+            }
+            wm!!.addView(chip, params)
+            gameChip = chip
+            gameChipLp = params
+            App.log("Game control chip shown")
+        } catch (t: Throwable) {
+            App.logThrowable("showGameControlChip", t)
+        }
+    }
+
+    private fun hideGameControlChip() {
+        try {
+            gameChip?.let { wm?.removeView(it) }
+        } catch (_: Exception) {
+        }
+        gameChip = null
+        gameChipLp = null
+    }
+
+    /** PSP-like on-screen gamepad as small overlay clusters (does not block the whole screen). */
+    private fun showPad() {
+        if (wm == null || padLayer != null) return
+        try {
+            val type = if (Build.VERSION.SDK_INT >= 26)
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+            else
+                @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+            val dens = resources.displayMetrics.density
+            fun sz(v: Int) = (v * dens).toInt()
+            val root = FrameLayout(this)
+            // We only add the root as a tracking holder; actual visible pads are child overlays stored as tags
+            val overlays = ArrayList<View>()
+
+            fun makeBtn(label: String): TextView = TextView(this).apply {
+                text = label
+                textSize = 13f
+                gravity = Gravity.CENTER
+                setTextColor(0xffffffff.toInt())
+                setPadding(sz(6), sz(6), sz(6), sz(6))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0xcc0a1a3a.toInt())
+                    setStroke(3, NEON)
+                }
+                alpha = 0.9f
+                minWidth = sz(48)
+                minHeight = sz(48)
+                setOnTouchListener { v, e ->
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            v.alpha = 1f
+                            true
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                            v.alpha = 0.9f
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+
+            fun addCluster(gravity: Int, x: Int, y: Int, content: View) {
+                val params = WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    type,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                    PixelFormat.TRANSLUCENT
+                ).apply {
+                    this.gravity = gravity
+                    this.x = x
+                    this.y = y
+                }
+                wm!!.addView(content, params)
+                overlays.add(content)
+            }
+
+            // Left D-pad cluster
+            val left = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                addView(makeBtn("▲"), sz(52), sz(52))
+                addView(LinearLayout(this@Bubble).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(makeBtn("◀"), sz(52), sz(52))
+                    addView(makeBtn("●"), sz(44), sz(44))
+                    addView(makeBtn("▶"), sz(52), sz(52))
+                })
+                addView(makeBtn("▼"), sz(52), sz(52))
+            }
+            addCluster(Gravity.BOTTOM or Gravity.START, sz(8), sz(24), left)
+
+            // Right face buttons
+            val right = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                addView(makeBtn("△"), sz(52), sz(52))
+                addView(LinearLayout(this@Bubble).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(makeBtn("□"), sz(52), sz(52))
+                    addView(makeBtn("○"), sz(52), sz(52))
+                })
+                addView(makeBtn("✕"), sz(52), sz(52))
+            }
+            addCluster(Gravity.BOTTOM or Gravity.END, sz(8), sz(24), right)
+
+            // Top L / R / SEL / START
+            val top = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                setPadding(sz(8), sz(4), sz(8), sz(4))
+                background = GradientDrawable().apply {
+                    cornerRadius = 40f
+                    setColor(0x66080808.toInt())
+                    setStroke(2, NEON)
+                }
+                addView(makeBtn("L"), sz(56), sz(40))
+                addView(makeBtn("SEL"), sz(56), sz(36))
+                addView(makeBtn("START"), sz(64), sz(36))
+                addView(makeBtn("R"), sz(56), sz(40))
+            }
+            addCluster(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, sz(48), top)
+
+            // Hide control
+            val hide = ImageView(this).apply {
+                setImageResource(R.drawable.gamectrl)
+                setPadding(sz(12), sz(12), sz(12), sz(12))
+                background = GradientDrawable().apply {
+                    cornerRadius = 100f
+                    setColor(0xee1a237e.toInt())
+                    setStroke(2, NEON)
+                }
+                setOnClickListener { hidePad() }
+            }
+            addCluster(Gravity.TOP or Gravity.START, sz(12), sz(48), hide)
+
+            // Store list of overlays on a holder view
+            root.tag = overlays
+            padLayer = root
+            padVisible = true
+            getSharedPreferences("s", 0).edit().putBoolean("pad", true).apply()
+            Toast.makeText(this, "Gamepad ON — L/R · D-pad · face buttons", Toast.LENGTH_SHORT).show()
+            App.log("Overlay gamepad clusters shown (${overlays.size})")
+        } catch (t: Throwable) {
+            App.logThrowable("showPad", t)
+            Toast.makeText(this, "Gamepad failed — enable Display over other apps", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun hidePad() {
+        try {
+            @Suppress("UNCHECKED_CAST")
+            val overlays = padLayer?.tag as? List<View>
+            overlays?.forEach { v ->
+                try { wm?.removeView(v) } catch (_: Exception) {}
+            }
+        } catch (_: Exception) {
+        }
+        padLayer = null
+        padVisible = false
+        getSharedPreferences("s", 0).edit().putBoolean("pad", false).apply()
+        try {
+            Toast.makeText(this, "Gamepad OFF", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+        }
+    }
+
+
     override fun onDestroy() {
+        hidePad()
+        hideGameControlChip()
+        hideStats()
         cancelAutoHide()
         dismissPanel()
         hideStats()
