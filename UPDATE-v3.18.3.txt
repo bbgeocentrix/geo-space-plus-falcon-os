@@ -1,0 +1,23 @@
+GEO Space 3.18.3 (build 31)
+
+GAMEPAD / GAME CONTROL ICONS FIX
+ - Added vector icons: res/drawable/gamepad.xml, gamectrl.xml
+ - Floating overlay: game-control chip (gamepad icon) always shown with the main bubble
+ - Tap chip → show/hide PSP-style on-screen gamepad (D-pad, face buttons, L/R, START/SEL)
+ - Clusters are separate overlays so the game screen is not fully blocked
+ - Floating menu rows:
+     • On-screen gamepad ON/OFF
+     • Game control icon ON/OFF
+     • Macro / game controls ON/OFF
+ - Long-press "Game controls: ON" starts the floating bubble so the 🎮 icon appears
+
+How to use
+ 1. Menu → Permissions → allow Display over other apps
+ 2. Menu → Float button (or long-press app → Game controls ON)
+ 3. Tap the purple/blue gamepad floating icon to show the pad
+
+Files
+  Bubble.kt, Main.kt
+  app/src/main/res/drawable/gamepad.xml
+  app/src/main/res/drawable/gamectrl.xml
+  app/build.gradle, VERSION.txt

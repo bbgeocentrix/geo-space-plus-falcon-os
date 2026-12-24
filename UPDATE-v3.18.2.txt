@@ -1,0 +1,9 @@
+GEO Space 3.18.2 (build 30)
+
+BUILD FIX (push this to GitHub main)
+ - App.kt: @JvmField lateinit var dir  →  @JvmField var dir: File = File(".")
+   GitHub Actions #48/#49 failed with:
+   "JvmField cannot be applied to lateinit property"
+ - Deleted empty leftover app.kt (1-byte file, case-conflict risk)
+
+Confirm on GitHub after push that App.kt companion has NO "lateinit var dir".

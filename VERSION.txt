@@ -1,7 +1,7 @@
 GEO-Space + Falcon OS
-Version: 3.18.1 (build 29)
+Version: 3.18.3 (build 31)
 Package: bb.geo.dual.space.plus.falcon.os.app
 Company: GEOCENTRIX-LK
 Owner: BIG BOSS
 
-See UPDATE-v3.18.1.txt
+See UPDATE-v3.18.3.txt
