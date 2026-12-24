@@ -1,0 +1,33 @@
+GEO Space 3.17.0 (build 27)
+
+NEW / අලුත්
+ - Multi-space removed — Falcon OS uses one space only. / බහු space ඉවත් කළා — එක space එකක් පමණයි.
+ - Long-press menu expanded:
+   • Permissions manager (per-permission on/off for the clone)
+   • Internet block on/off
+   • Root access flag (OS only) on/off
+   • Developer options on/off
+   • Engine / launch mode
+   • Clear cache / clear data / app info with package + version + ABI
+ - App info shows package, network-block state, root flag, storage and usage.
+ - Status overlay: download/upload KB/s, RAM %, CPU loadavg, battery temp (°C).
+ - Floating button already glass + royal/neon gradient, corner radius 100.
+ - Top-right ⋮ quick menu: Restart Falcon OS / Clear Falcon OS cache / Restart app.
+ - GEO-Space folders: Apps/APK, Apps/APKS, Apps/XAPK, Downloads, Android/data, Android/obb.
+ - Install from GEO-Space/Apps installs inside Falcon OS only (not primary device).
+
+STILL LIMITED / තවත් සීමා
+ - Full PSP-style gamepad UI and advanced key mapping (basic game controls exist).
+ - True per-app root / Shizuku / wireless-debug engine hooks (prefs flags stored; engine patch may extend).
+ - Cloned-app notifications pipeline and in-app store polish.
+ - FPS counter in status line (CPU load shown instead for now).
+
+FILES TOUCHED / වෙනස් කළ ගොනු
+ app/src/main/kotlin/.../AppTools.kt   SPACES = 1
+ app/src/main/kotlin/.../Main.kt       long-press, permissions manager, app info
+ app/src/main/kotlin/.../Bubble.kt     status line + CPU
+ app/build.gradle                      3.17.0 (27)
+ VERSION.txt, PROJECT-INFO.txt, UPDATE-v3.17.0.txt
+
+Do not edit README.md (unchanged).
+Not device-tested in this update pass. / මෙම update එකේ phone test කර නැත.

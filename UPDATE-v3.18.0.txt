@@ -1,0 +1,35 @@
+GEO Space 3.18.0 (build 28)
+
+CRITICAL FIX / තීරණාත්මක
+ - Restored empty App.kt (Application + BlackBox attach/doCreate, crash log, engineReady flags).
+   Without this the virtual engine cannot start.
+
+NEW / අලුත්
+ - PSP-style on-screen gamepad (D-pad, △○□✕, L/R, START/SEL) with glass neon buttons.
+ - Gamepad opacity + button size sliders.
+ - Show/hide gamepad and performance overlay per game.
+ - In-game status line: FPS estimate, net KB/s, RAM %, CPU load.
+ - Notify.kt: Falcon OS notifications for install success/fail and launches.
+ - AppTools list cache (1.5s) for faster clone grid load.
+ - Single space only (SPACES=1).
+ - Long-press: permissions manager, internet block, root flag, developer options, app info meta.
+ - Floating button: gradient glass, radius 100, screenshot, record, status, background actions.
+ - GEO-Space folder layout under /storage/emulated/0/GEO-Space/.
+
+STABLE / ස්ථිර
+ - try/catch around engine attach, game inject, notify, status updates.
+ - Bounded crash log (~1.5 MB rotate).
+ - Install path stays inside Falcon OS (not primary device).
+
+STILL ENGINE-DEPENDENT / engine මත රඳා
+ - True root / Shizuku / wireless-debug require engine-side support (host stores flags).
+ - Internet block is a host preference flag (engine network isolation may need patch).
+ - FPS is touch-frame estimate, not GPU counter.
+
+FILES / ගොනු
+ App.kt (restored), GameTools.kt (gamepad+overlay), Notify.kt (new),
+ AppTools.kt, Main.kt, Bubble.kt, Importer.kt,
+ app/build.gradle, VERSION.txt, UPDATE-v3.18.0.txt, PROJECT-INFO.txt
+
+README.md not modified.
+Not on-device tested in this pass.

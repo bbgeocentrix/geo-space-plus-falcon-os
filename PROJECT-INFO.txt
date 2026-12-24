@@ -1,4 +1,4 @@
-GEO-Space + Falcon OS v3.8.0
+GEO-Space + Falcon OS v3.18.0
 ============================
 Package: bb.geo.dual.space.plus.falcon.os.app
 App name: GEO Space
@@ -6,26 +6,21 @@ OS name: Falcon OS
 Company / community: GEOCENTRIX-LK
 Owner: BIG BOSS
 
-Languages: Kotlin (host), Gradle, Python (patch/tools), BlackBox / NewBlackbox engine (Java/JNI, fetched at build)
+Kotlin (app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/)
+  App.kt        Application, BlackBox boot, logs, engineReady
+  Main.kt       UI, long-press, folders, permissions, install, settings
+  GameTools.kt  PSP gamepad, macros, key bind, FPS/status overlay
+  Notify.kt     Falcon OS notification channel + install/launch alerts
+  Bubble.kt     Floating assistant (screenshot, record, status, tools)
+  AppTools.kt   SPACES=1, list cache, storage/CPU helpers
+  Store.kt      GEO-Space directories
+  Engines.kt    Launch modes
+  Importer.kt   APK/APKS/XAPK into Falcon OS + notifications
+  Recorder.kt   Screen record + screenshot
+  Lock.kt, Compat.kt, Panel.kt, BootReceiver.kt, AppPicker.kt
 
-Kotlin files (app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/)
-  Main.kt       screens, menu, long press, permissions, about, power modes
-  Importer.kt   APK / APKS / XAPK / APKM / OBB import
-  AppTools.kt   spaces, storage, CPU/RAM, repair, clearCache
-  Store.kt      GEO-Space folder (internal + external)
-  Engines.kt    launch modes + multi-engine catalog (NewBlackbox active)
-  AppPicker.kt  searchable installed-app list
-  App.kt        engine start, logs
-  GameTools.kt  game overlay / macros
-  Recorder.kt   screen record
-  Bubble.kt     floating assistant menu (overlay)
-  BootReceiver.kt
-  Lock.kt       password + biometric app lock
+Primary path: /storage/emulated/0/GEO-Space/
+  Android/data, Android/obb, Apps/APK|APKS|XAPK, Downloads, …
 
-Build: GitHub Actions (.github/workflows/build.yml)
-Outputs: armeabi-v7a APK, arm64-v8a APK, universal APK (preferred), .apks, .xapk
-Signing: GitHub secrets KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
-
-UI theme: glass effect, royal blue + neon blue + deep black
-Google Play: removed from host (no Play dependency for install path)
-Work Profile: not used
+Build: GitHub Actions universal APK (4 ABIs)
+Theme: glass, royal + neon blue, #080808

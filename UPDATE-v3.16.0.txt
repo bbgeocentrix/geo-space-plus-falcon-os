@@ -1,0 +1,23 @@
+GEO Space 3.16.0 (build 26)
+
+NEW / අලුත්
+ - App folders: long press > Move to folder.
+ - Status line turns on automatically for games (needs overlay permission).
+ - Floating button: screenshot of the whole screen, including cloned apps.
+ - Floating button: record / stop.
+ - Floating button: one-line status (net speed, RAM, battery temp), bottom right.
+
+NOT DONE / තව කර නැත
+ - FPS and CPU in the status line.
+ - PSP gamepad and key mapping.
+ - Per-app permission, root, developer-option and internet switches.
+ - Cloned app data, OBB and downloads inside GEO-Space (engine patch).
+ - Cloned app notifications, Shizuku, wireless debugging, in-app store.
+
+FILES / ගොනු
+ app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Bubble.kt
+ app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Recorder.kt
+ app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Main.kt
+ app/build.gradle, VERSION.txt, PROJECT-INFO.txt
+
+Not compiled or device tested. / Build සහ phone test කර නැත.
