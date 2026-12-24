@@ -70,8 +70,9 @@ class App : Application() {
         @JvmField
         var instance: App? = null
 
+        /** Set in attachBaseContext. Do NOT use lateinit + @JvmField together. */
         @JvmField
-        lateinit var dir: File
+        var dir: File = File(".")
 
         @JvmField
         @Volatile
@@ -114,7 +115,7 @@ class App : Application() {
         }
 
         private fun appendLog(level: String, msg: String) {
-            if (!::dir.isInitialized) return
+            if (dir.path == "." || !dir.exists()) return
             if (!writing.compareAndSet(false, true)) {
                 main.post {
                     if (writing.compareAndSet(false, true)) {
