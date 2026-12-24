@@ -167,6 +167,10 @@ for old, new in (('.setContentTitle("BlackBox Core")', '.setContentTitle("FALCON
     sub(daemon, re.escape(old), new)
 sub(J/"core/system/permission/XiaomiPermissionManager.java", '"BlackBox Core"', '"FALCON-Os"')
 
+# 8) Recent apps list: "[B0]Name" becomes "[GEO-FO] Name" (other spaces: "[GEO-FO 2] Name")
+sub(J/"utils/compat/TaskDescriptionCompat.java", re.escape('return String.format(Locale.CHINA, "[B%d]%s", userId, label);'),
+    'return String.format(Locale.US, "[GEO-FO%s] %s", userId > 0 ? " " + (userId + 1) : "", label);')
+
 shutil.rmtree(e/"app"); shutil.copytree("app",e/"app")
 # Android resource merger accepts values resources only as .xml files.
 # Rename a mis-suffixed but well-formed XML resource without discarding it.
