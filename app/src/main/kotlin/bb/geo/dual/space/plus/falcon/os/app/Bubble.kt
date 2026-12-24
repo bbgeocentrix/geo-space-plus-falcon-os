@@ -163,49 +163,242 @@ class Bubble : Service() {
     private var stats: TextView? = null
     private var lastRx = 0L
     private var lastTx = 0L
+    @Volatile private var fpsCount = 0
+    @Volatile private var fpsValue = 0
+    @Volatile private var pingMs = -1
+    private var pingBusy = false
+    private var frameCb: android.view.Choreographer.FrameCallback? = null
+
     private val tick = object : Runnable {
         override fun run() {
             val view = stats ?: return
-            val rx = android.net.TrafficStats.getTotalRxBytes()
-            val tx = android.net.TrafficStats.getTotalTxBytes()
-            val mem = android.app.ActivityManager.MemoryInfo()
-            (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mem)
-            val battery = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            val temp = (battery?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10
-            val cpu = try {
-                val load = java.io.File("/proc/loadavg").readText().split(" ")
-                "CPU ${load[0]}"
-            } catch (_: Throwable) { "CPU —" }
-            view.text = "↓${(rx - lastRx) / 1024} ↑${(tx - lastTx) / 1024} KB/s  " +
-                "RAM ${(mem.totalMem - mem.availMem) * 100 / mem.totalMem}%  $cpu  ${temp}°C"
-            lastRx = rx
-            lastTx = tx
+            try {
+                val rx = android.net.TrafficStats.getTotalRxBytes()
+                val tx = android.net.TrafficStats.getTotalTxBytes()
+                val downB = (rx - lastRx).coerceAtLeast(0)
+                val upB = (tx - lastTx).coerceAtLeast(0)
+                lastRx = rx
+                lastTx = tx
+                fun speed(b: Long): String {
+                    val kb = b / 1024.0
+                    return if (kb >= 1024) "%.1f MB/s".format(kb / 1024.0) else "${kb.toInt()} KB/s"
+                }
+                val down = speed(downB)
+                val up = speed(upB)
+
+                fpsValue = fpsCount
+                fpsCount = 0
+
+                val mem = android.app.ActivityManager.MemoryInfo()
+                (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mem)
+                val ramPct = ((mem.totalMem - mem.availMem) * 100 / mem.totalMem).toInt()
+
+                val battery = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val battTemp = (battery?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10.0
+                val thermal = readThermalC()
+                val tempStr = if (thermal != null) "%.0f°C".format(thermal) else "%.0f°C".format(battTemp)
+
+                val power = readPowerUsage()
+                val gpu = readGpu()
+                val pingStr = if (pingMs >= 0) "${pingMs}ms" else "…"
+
+                // Two lines: network/fps/ping then system
+                view.text =
+                    "↓$down  ↑$up  FPS $fpsValue  Ping $pingStr\n" +
+                    "GPU $gpu  $tempStr  $power  RAM $ramPct%"
+
+                maybePing()
+            } catch (t: Throwable) {
+                App.logThrowable("status tick", t)
+            }
             h.postDelayed(this, 1000)
+        }
+    }
+
+    private fun startFpsCounter() {
+        stopFpsCounter()
+        val cb = object : android.view.Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                fpsCount++
+                if (stats != null) {
+                    android.view.Choreographer.getInstance().postFrameCallback(this)
+                }
+            }
+        }
+        frameCb = cb
+        try {
+            android.view.Choreographer.getInstance().postFrameCallback(cb)
+        } catch (t: Throwable) {
+            App.logThrowable("FPS counter", t)
+        }
+    }
+
+    private fun stopFpsCounter() {
+        frameCb?.let {
+            try {
+                android.view.Choreographer.getInstance().removeFrameCallback(it)
+            } catch (_: Throwable) {
+            }
+        }
+        frameCb = null
+        fpsCount = 0
+    }
+
+    private fun maybePing() {
+        if (pingBusy) return
+        pingBusy = true
+        Thread {
+            var ms = -1
+            try {
+                val start = System.nanoTime()
+                val p = java.net.InetAddress.getByName("1.1.1.1")
+                val ok = p.isReachable(900)
+                if (ok) ms = ((System.nanoTime() - start) / 1_000_000L).toInt().coerceAtLeast(1)
+                else {
+                    // TCP fallback to Cloudflare DNS
+                    val s = java.net.Socket()
+                    try {
+                        val t0 = System.nanoTime()
+                        s.connect(java.net.InetSocketAddress("1.1.1.1", 443), 900)
+                        ms = ((System.nanoTime() - t0) / 1_000_000L).toInt().coerceAtLeast(1)
+                    } finally {
+                        try { s.close() } catch (_: Throwable) {}
+                    }
+                }
+            } catch (_: Throwable) {
+                ms = -1
+            }
+            pingMs = ms
+            pingBusy = false
+        }.start()
+    }
+
+    /** Best-effort GPU load/freq from common sysfs nodes. */
+    private fun readGpu(): String {
+        val paths = arrayOf(
+            "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
+            "/sys/class/kgsl/kgsl-3d0/gpubusy",
+            "/sys/devices/platform/kgsl-3d0.0/kgsl/kgsl-3d0/gpu_busy_percentage",
+            "/sys/class/devfreq/gpufreq/load",
+            "/sys/class/misc/mali0/device/utilization",
+            "/sys/kernel/gpu/gpu_busy"
+        )
+        for (path in paths) {
+            try {
+                val f = java.io.File(path)
+                if (!f.canRead()) continue
+                val raw = f.readText().trim()
+                if (raw.isEmpty()) continue
+                // gpubusy sometimes "busy total"
+                val parts = raw.split(Regex("\\s+"))
+                if (parts.size >= 2) {
+                    val busy = parts[0].toLongOrNull()
+                    val total = parts[1].toLongOrNull()
+                    if (busy != null && total != null && total > 0)
+                        return "${(busy * 100 / total).toInt()}%"
+                }
+                val n = raw.filter { it.isDigit() || it == '.' }.toFloatOrNull()
+                if (n != null) return "${n.toInt()}%"
+                return raw.take(8)
+            } catch (_: Throwable) {
+            }
+        }
+        // Freq fallback
+        for (path in arrayOf(
+            "/sys/class/kgsl/kgsl-3d0/gpuclk",
+            "/sys/class/devfreq/gpufreq/cur_freq"
+        )) {
+            try {
+                val f = java.io.File(path)
+                if (!f.canRead()) continue
+                val hz = f.readText().trim().toLongOrNull() ?: continue
+                val mhz = hz / 1_000_000L
+                if (mhz > 0) return "${mhz}MHz"
+            } catch (_: Throwable) {
+            }
+        }
+        return "n/a"
+    }
+
+    private fun readThermalC(): Double? {
+        try {
+            val dir = java.io.File("/sys/class/thermal")
+            if (!dir.isDirectory) return null
+            var best: Double? = null
+            dir.listFiles()?.forEach { zone ->
+                try {
+                    val type = java.io.File(zone, "type").takeIf { it.canRead() }?.readText()?.trim().orEmpty()
+                    val t = java.io.File(zone, "temp").takeIf { it.canRead() }?.readText()?.trim()?.toDoubleOrNull()
+                        ?: return@forEach
+                    // millidegree C common
+                    val c = if (t > 200) t / 1000.0 else t
+                    if (c < 1 || c > 120) return@forEach
+                    val prefer = type.contains("cpu", true) || type.contains("gpu", true) ||
+                        type.contains("skin", true) || type.contains("battery", true)
+                    if (prefer || best == null) best = c
+                } catch (_: Throwable) {
+                }
+            }
+            return best
+        } catch (_: Throwable) {
+            return null
+        }
+    }
+
+    /** Battery current draw when available (mW or mA). */
+    private fun readPowerUsage(): String {
+        return try {
+            val bm = getSystemService(BATTERY_SERVICE) as android.os.BatteryManager
+            // microamperes; negative on many devices while discharging
+            val ua = bm.getLongProperty(android.os.BatteryManager.BATTERY_PROPERTY_CURRENT_NOW)
+            if (ua == Long.MIN_VALUE || ua == 0L) {
+                val battery = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val level = battery?.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = battery?.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100) ?: 100
+                val pct = if (level >= 0 && scale > 0) level * 100 / scale else -1
+                if (pct >= 0) "Bat $pct%" else "Pwr n/a"
+            } else {
+                val ma = kotlin.math.abs(ua) / 1000.0
+                if (ma >= 1000) "Pwr %.1fA".format(ma / 1000.0) else "Pwr %.0fmA".format(ma)
+            }
+        } catch (_: Throwable) {
+            "Pwr n/a"
         }
     }
 
     private fun showStats() {
         if (stats != null) return
         val view = TextView(this).apply {
-            textSize = 11f
+            textSize = 10f
             setTextColor(NEON)
-            setBackgroundColor(0xcc080808.toInt())
-            setPadding(12, 4, 12, 4)
+            setBackgroundColor(0xdd080808.toInt())
+            setPadding(14, 6, 14, 6)
+            maxLines = 2
+            text = "Status…"
         }
+        val type = lp?.type ?: if (Build.VERSION.SDK_INT >= 26)
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        else
+            @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
         val params = WindowManager.LayoutParams(
-            -2, -2, lp!!.type,
+            -2, -2, type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.BOTTOM or Gravity.END
-            alpha = 0.8f // Lets touches pass through on Android 12+.
+            x = 8
+            y = 8
+            alpha = 0.92f
         }
         try {
             wm!!.addView(view, params)
             stats = view
             lastRx = android.net.TrafficStats.getTotalRxBytes()
             lastTx = android.net.TrafficStats.getTotalTxBytes()
-            h.postDelayed(tick, 1000)
+            startFpsCounter()
+            maybePing()
+            h.postDelayed(tick, 400)
+            App.log("Status overlay ON (net/fps/ping/gpu/temp/power)")
         } catch (e: Exception) {
             App.log("status line: $e")
         }
@@ -213,6 +406,7 @@ class Bubble : Service() {
 
     private fun hideStats() {
         h.removeCallbacks(tick)
+        stopFpsCounter()
         stats?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
         stats = null
     }
