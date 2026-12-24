@@ -64,17 +64,23 @@ class Bubble : Service() {
                 return START_NOT_STICKY
             }
         }
-        if (bubble != null) return START_STICKY
+        val game = intent?.getBooleanExtra("game", false) == true
+        if (bubble != null) {
+            if (game) showStats()
+            return START_STICKY
+        }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         bubble = TextView(this).apply {
             text = "◈"
             textSize = 22f
-            setTextColor(NEON)
+            setTextColor(0xffffffff.toInt())
             gravity = Gravity.CENTER
             setPadding(28, 22, 28, 22)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0xee0a0a12.toInt())
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(0xee1a237e.toInt(), 0xee00bfff.toInt(), 0xee7c4dff.toInt())
+            ).apply {
+                cornerRadius = 100f
                 setStroke(3, NEON)
             }
             alpha = 0.92f
@@ -132,11 +138,69 @@ class Bubble : Service() {
         try {
             wm!!.addView(bubble, lp)
             scheduleAutoHide()
+            if (game || getSharedPreferences("s", 0).getBoolean("stats", false)) showStats()
         } catch (e: Exception) {
             App.log("bubble: $e")
             stopSelf()
         }
         return START_STICKY
+    }
+
+    private var stats: TextView? = null
+    private var lastRx = 0L
+    private var lastTx = 0L
+    private val tick = object : Runnable {
+        override fun run() {
+            val view = stats ?: return
+            val rx = android.net.TrafficStats.getTotalRxBytes()
+            val tx = android.net.TrafficStats.getTotalTxBytes()
+            val mem = android.app.ActivityManager.MemoryInfo()
+            (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mem)
+            val battery = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val temp = (battery?.getIntExtra(android.os.BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10
+            val cpu = try {
+                val load = java.io.File("/proc/loadavg").readText().split(" ")
+                "CPU ${load[0]}"
+            } catch (_: Throwable) { "CPU —" }
+            view.text = "↓${(rx - lastRx) / 1024} ↑${(tx - lastTx) / 1024} KB/s  " +
+                "RAM ${(mem.totalMem - mem.availMem) * 100 / mem.totalMem}%  $cpu  ${temp}°C"
+            lastRx = rx
+            lastTx = tx
+            h.postDelayed(this, 1000)
+        }
+    }
+
+    private fun showStats() {
+        if (stats != null) return
+        val view = TextView(this).apply {
+            textSize = 11f
+            setTextColor(NEON)
+            setBackgroundColor(0xcc080808.toInt())
+            setPadding(12, 4, 12, 4)
+        }
+        val params = WindowManager.LayoutParams(
+            -2, -2, lp!!.type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            alpha = 0.8f // Lets touches pass through on Android 12+.
+        }
+        try {
+            wm!!.addView(view, params)
+            stats = view
+            lastRx = android.net.TrafficStats.getTotalRxBytes()
+            lastTx = android.net.TrafficStats.getTotalTxBytes()
+            h.postDelayed(tick, 1000)
+        } catch (e: Exception) {
+            App.log("status line: $e")
+        }
+    }
+
+    private fun hideStats() {
+        h.removeCallbacks(tick)
+        stats?.let { try { wm?.removeView(it) } catch (_: Exception) {} }
+        stats = null
     }
 
     private fun scheduleAutoHide() {
@@ -229,6 +293,13 @@ class Bubble : Service() {
             }
         }
         row(if (torch) "🔦  Flashlight: ON" else "🔦  Flashlight: OFF") { toggleTorch() }
+        row("📸  Screenshot") { openPanel("action", "Screenshot") }
+        row(if (Recorder.running) "⏹  Stop recording" else "⏺  Record screen") { openPanel("action", "Record") }
+        row(if (stats != null) "📈  Status line: ON" else "📈  Status line: OFF") {
+            val on = stats == null
+            getSharedPreferences("s", 0).edit().putBoolean("stats", on).apply()
+            if (on) showStats() else hideStats()
+        }
         row("☰  Falcon menu") { openPanel("menu", null) }
         val macroOn = File(App.dir, "macro.all").exists()
         row(if (macroOn) "🎮  Macro / game controls: ON" else "🎮  Macro / game controls: OFF") {
@@ -268,7 +339,7 @@ class Bubble : Service() {
         }
 
         row("—  All settings  —") {}
-        val inList = setOf("Status", "Device info", "Crash log", "Kill all apps", "Clear all cache")
+        val inList = setOf("Status", "Device info", "Crash log", "Record", "Kill all apps", "Clear all cache")
         for (title in Main.SETTINGS) if (title !in inList) row("⚙  $title") { openPanel("action", title) }
         row("◈  Open GEO-Space home") {
             startActivity(Intent(this, Main::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -356,6 +427,7 @@ class Bubble : Service() {
     override fun onDestroy() {
         cancelAutoHide()
         dismissPanel()
+        hideStats()
         try {
             if (wm != null && bubble != null) wm!!.removeView(bubble)
         } catch (_: Exception) {

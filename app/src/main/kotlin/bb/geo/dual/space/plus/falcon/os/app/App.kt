@@ -1,139 +1,149 @@
 package bb.geo.dual.space.plus.falcon.os.app
 
-import android.app.Activity
 import android.app.Application
 import android.content.Context
-import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import top.niunaijun.blackbox.BlackBoxCore
-import top.niunaijun.blackbox.app.configuration.AppLifecycleCallback
 import top.niunaijun.blackbox.app.configuration.ClientConfiguration
 import java.io.File
-import java.io.FileOutputStream
 import java.io.PrintWriter
-import java.io.RandomAccessFile
 import java.io.StringWriter
+import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
+/**
+ * GEO-Space host Application.
+ * Boots NewBlackbox / BlackBox, owns the crash log, and exposes engine state to the UI.
+ */
 class App : Application() {
+
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
-        dir = base.filesDir.apply { mkdirs() }
-        log("startup: package=${base.packageName}, sdk=${Build.VERSION.SDK_INT}, release=${Build.VERSION.RELEASE}, device=${Build.MANUFACTURER} ${Build.MODEL}")
-
+        dir = File(base.filesDir, "geo").apply { mkdirs() }
+        instance = this
         try {
             BlackBoxCore.get().doAttachBaseContext(base, object : ClientConfiguration() {
-                override fun getHostPackageName(): String =
-                    "bb.geo.dual.space.plus.falcon.os.app"
-
-                // Keep crash reporting local. No remote log destination is configured.
-                override fun getLogSenderChatId(): String = ""
+                override fun getHostPackageName(): String = base.packageName
             })
             engineAttached = true
-            BlackBoxCore.get().addAppLifecycleCallback(object : AppLifecycleCallback() {
-                override fun onActivityResumed(activity: Activity) {
-                    try {
-                        val pkg = BlackBoxCore.getAppPackageName() ?: return
-                        GameTools.attach(activity, pkg)
-                    } catch (t: Throwable) {
-                        logThrowable("GameTools lifecycle attach", t)
-                    }
-                }
-            })
-            log("BlackBox attach completed")
+            log("BlackBox attachBaseContext OK")
         } catch (t: Throwable) {
             engineAttached = false
-            engineReady = false
-            engineError = t.message ?: t.javaClass.name
-            logThrowable("BlackBox attach failed", t)
+            engineError = "attachBaseContext: ${t.message ?: t.javaClass.simpleName}"
+            logThrowable("BlackBox attachBaseContext failed", t)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
-
-        // Capture full Java stack traces, including nested causes, before the
-        // original Android/engine handler receives the exception.
-        val old = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, e ->
-            logThrowable("UNCAUGHT thread=${thread.name}", e)
-            old?.uncaughtException(thread, e)
+        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            logThrowable("Uncaught in ${thread.name}", throwable)
+            defaultHandler?.uncaughtException(thread, throwable)
         }
-
         if (!engineAttached) {
-            log("BlackBox create skipped because attach did not complete")
+            engineReady = false
+            if (engineError == null) engineError = "Engine was not attached"
             return
         }
-
         try {
             BlackBoxCore.get().doCreate()
             engineReady = true
             engineError = null
-            log("BlackBox create completed; virtual engine ready")
+            log("BlackBox doCreate OK — Falcon OS ready")
+            try {
+                Store.prepare(this)
+            } catch (t: Throwable) {
+                logThrowable("Store.prepare on engine create", t)
+            }
         } catch (t: Throwable) {
             engineReady = false
-            engineError = t.message ?: t.javaClass.name
-            logThrowable("BlackBox create failed", t)
+            engineError = "doCreate: ${t.message ?: t.javaClass.simpleName}"
+            logThrowable("BlackBox doCreate failed", t)
         }
     }
 
     companion object {
         @JvmField
-        var dir: File = File(".")
+        var instance: App? = null
 
-        @Volatile
         @JvmField
-        var engineAttached: Boolean = false
+        lateinit var dir: File
 
-        @Volatile
         @JvmField
+        @Volatile
         var engineReady: Boolean = false
 
-        @Volatile
         @JvmField
+        @Volatile
+        var engineAttached: Boolean = false
+
+        @JvmField
+        @Volatile
         var engineError: String? = null
 
-        /** Keep a bounded local log while preserving newlines in stack traces. */
-        @JvmStatic
-        @Synchronized
-        fun log(m: String) {
+        private val writing = AtomicBoolean(false)
+        private val main = Handler(Looper.getMainLooper())
+
+        fun write(f: File, text: String) {
             try {
-                val f = File(dir, "log.txt")
-                val old = read(f)
-                val entry = "${Date()} | ${m.trimEnd()}"
-                val combined = if (old.isBlank()) entry else "$old\n$entry"
-                val maxChars = 48_000
-                val bounded = if (combined.length > maxChars) combined.takeLast(maxChars) else combined
-                write(f, bounded)
-            } catch (_: Throwable) {
-                // Diagnostics must never crash the app.
+                f.parentFile?.mkdirs()
+                f.writeText(text)
+            } catch (t: Throwable) {
+                logThrowable("write ${f.name}", t)
             }
         }
 
-        @JvmStatic
-        fun logThrowable(tag: String, error: Throwable) {
-            val writer = StringWriter()
-            error.printStackTrace(PrintWriter(writer))
-            log("$tag\n${writer}")
-        }
-
-        @JvmStatic
         fun read(f: File): String = try {
-            if (f.isFile) String(bytes(f), Charsets.UTF_8) else ""
+            if (f.isFile) f.readText() else ""
         } catch (_: Throwable) {
             ""
         }
 
-        @JvmStatic
-        fun bytes(f: File): ByteArray = RandomAccessFile(f, "r").use { r ->
-            val length = r.length().coerceAtMost(48_000L).toInt()
-            ByteArray(length).also { r.readFully(it) }
+        fun log(msg: String) {
+            appendLog("I", msg)
         }
 
-        @JvmStatic
-        fun write(f: File, s: String) {
+        fun logThrowable(msg: String, t: Throwable) {
+            val sw = StringWriter()
+            t.printStackTrace(PrintWriter(sw))
+            appendLog("E", "$msg\n$sw")
+        }
+
+        private fun appendLog(level: String, msg: String) {
+            if (!::dir.isInitialized) return
+            if (!writing.compareAndSet(false, true)) {
+                main.post {
+                    if (writing.compareAndSet(false, true)) {
+                        try {
+                            writeLogLine(level, msg)
+                        } finally {
+                            writing.set(false)
+                        }
+                    }
+                }
+                return
+            }
             try {
-                FileOutputStream(f).use { it.write(s.toByteArray(Charsets.UTF_8)) }
-            } catch (_: Exception) {
+                writeLogLine(level, msg)
+            } finally {
+                writing.set(false)
+            }
+        }
+
+        private fun writeLogLine(level: String, msg: String) {
+            try {
+                val f = File(dir, "log.txt")
+                val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
+                f.appendText("[$ts][$level] $msg\n")
+                if (f.length() > 1_500_000) {
+                    val keep = f.readText().takeLast(800_000)
+                    f.writeText(keep)
+                }
+            } catch (_: Throwable) {
             }
         }
     }

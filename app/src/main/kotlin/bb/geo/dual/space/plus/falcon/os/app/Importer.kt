@@ -137,6 +137,10 @@ object Importer {
             }
             // The patched engine copies the sibling split APKs and their native libraries.
             val result = BlackBoxCore.get().installPackageAsUser(base!!, userId)
+            try {
+                if (result.success) Notify.installOk(c, base!!.nameWithoutExtension, result.packageName ?: "?")
+                else Notify.installFail(c, base!!.name, result.msg ?: "unknown")
+            } catch (_: Throwable) {}
             val pkg = result.packageName
             if (result.success && pkg != null && obbNames.isNotEmpty()) {
                 val obbDir = BEnvironment.getExternalObbDir(pkg, userId).apply { mkdirs() }

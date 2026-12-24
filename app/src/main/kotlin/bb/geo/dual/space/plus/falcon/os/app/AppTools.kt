@@ -21,10 +21,18 @@ data class Proc(val pid: Int, val name: String, val ramKb: Long, val ticks: Long
 
 /** Per-app data, storage, CPU / RAM and repair helpers. */
 object AppTools {
-    const val SPACES = 4
+    /** Single Falcon OS space only (multi-space removed). */
+    const val SPACES = 1
+
+    @Volatile private var listCache: List<VApp>? = null
+    @Volatile private var listCacheAt = 0L
+
+    fun invalidateList() { listCache = null }
 
     fun list(): List<VApp> {
         if (!App.engineReady) return emptyList()
+        val now = System.currentTimeMillis()
+        listCache?.let { if (now - listCacheAt < 1500) return it }
         val out = ArrayList<VApp>()
         for (u in 0 until SPACES) {
             try {
@@ -33,6 +41,8 @@ object AppTools {
                 App.logThrowable("List virtual apps failed (space ${u + 1})", t)
             }
         }
+        listCache = out
+        listCacheAt = now
         return out
     }
 

@@ -2,6 +2,8 @@ package bb.geo.dual.space.plus.falcon.os.app
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -12,6 +14,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
@@ -20,36 +24,58 @@ import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.LinkedHashMap
 
-/** Per-game key binding, gamepad buttons and macros inside the running virtual app. */
+/** Per-game key binding, PSP-style on-screen gamepad, macros and overlay. */
 object GameTools {
     fun cfg(pkg: String, ext: String): File = File(App.dir, "$pkg.$ext")
     fun enabled(pkg: String): Boolean = cfg(pkg, "on").exists()
+    fun padEnabled(pkg: String): Boolean = !cfg(pkg, "pad_off").exists()
+    fun statusEnabled(pkg: String): Boolean = !cfg(pkg, "status_off").exists()
+
+    fun opacity(pkg: String): Float =
+        (App.read(cfg(pkg, "opacity")).toFloatOrNull() ?: 0.72f).coerceIn(0.25f, 1f)
+
+    fun btnScale(pkg: String): Float =
+        (App.read(cfg(pkg, "btnscale")).toFloatOrNull() ?: 1f).coerceIn(0.6f, 1.6f)
 
     fun attach(activity: Activity, pkg: String) {
         if (!enabled(pkg)) return
         val w = activity.window
         if (w.decorView.findViewWithTag<View>("geo") != null) return
         val state = State(activity, pkg, w.callback)
-        w.callback = Proxy.newProxyInstance(
-            Window.Callback::class.java.classLoader,
-            arrayOf(Window.Callback::class.java),
-            state
-        ) as Window.Callback
-        val b = TextView(activity).apply {
+        try {
+            w.callback = Proxy.newProxyInstance(
+                Window.Callback::class.java.classLoader,
+                arrayOf(Window.Callback::class.java),
+                state
+            ) as Window.Callback
+        } catch (t: Throwable) {
+            App.logThrowable("GameTools proxy", t)
+            return
+        }
+        val root = w.decorView as ViewGroup
+        val chip = TextView(activity).apply {
             tag = "geo"
             text = "🎮"
-            textSize = 26f
-            alpha = 0.7f
+            textSize = 24f
+            alpha = 0.85f
+            setPadding(18, 12, 18, 12)
+            background = GradientDrawable().apply {
+                cornerRadius = 100f
+                setColor(0xcc1a237e.toInt())
+                setStroke(2, 0xff00bfff.toInt())
+            }
             setOnClickListener { state.menu() }
         }
-        (w.decorView as ViewGroup).addView(
-            b,
+        root.addView(
+            chip,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP or Gravity.END
-            )
+            ).apply { topMargin = 24; rightMargin = 16 }
         )
+        if (padEnabled(pkg)) state.installPad(root)
+        if (statusEnabled(pkg)) state.installStatus(root)
     }
 
     private class State(
@@ -65,29 +91,46 @@ object GameTools {
         private var recording = false
         private var point: FloatArray? = null
         private val macro = StringBuilder()
+        private var padRoot: ViewGroup? = null
+        private var statusView: TextView? = null
+        private var frames = 0
+        private var lastFpsAt = SystemClock.uptimeMillis()
+        private var fps = 0
 
         override fun invoke(proxy: Any?, m: Method, args: Array<out Any>?): Any? {
             val x = args ?: emptyArray()
-            if (m.name == "dispatchKeyEvent" && key(x[0] as KeyEvent)) return true
-            if (m.name == "dispatchTouchEvent") {
-                val e = x[0] as MotionEvent
-                val d = a.window.decorView
-                if (binding && point == null) {
-                    if (e.actionMasked == MotionEvent.ACTION_UP) {
-                        point = floatArrayOf(e.x / d.width, e.y / d.height)
-                        toast("Now press a key / button")
+            try {
+                if (m.name == "dispatchKeyEvent" && key(x[0] as KeyEvent)) return true
+                if (m.name == "dispatchTouchEvent") {
+                    val e = x[0] as MotionEvent
+                    val d = a.window.decorView
+                    if (binding && point == null) {
+                        if (e.actionMasked == MotionEvent.ACTION_UP) {
+                            point = floatArrayOf(e.x / d.width.coerceAtLeast(1), e.y / d.height.coerceAtLeast(1))
+                            toast("Now press a key / button")
+                        }
+                        return true
                     }
-                    return true
-                }
-                if (recording) {
+                    if (recording) {
+                        val now = SystemClock.uptimeMillis()
+                        val act = e.actionMasked
+                        if (act <= 3) {
+                            macro.append(if (last == 0L) 0 else now - last)
+                                .append(',').append(act).append(',').append(e.x).append(',').append(e.y).append('\n')
+                            last = now
+                        }
+                    }
+                    frames++
                     val now = SystemClock.uptimeMillis()
-                    val act = e.actionMasked
-                    if (act <= 3) {
-                        macro.append(if (last == 0L) 0 else now - last)
-                            .append(',').append(act).append(',').append(e.x).append(',').append(e.y).append('\n')
-                        last = now
+                    if (now - lastFpsAt >= 1000) {
+                        fps = frames
+                        frames = 0
+                        lastFpsAt = now
+                        statusView?.let { updateStatus(it) }
                     }
                 }
+            } catch (t: Throwable) {
+                App.logThrowable("GameTools dispatch", t)
             }
             return try {
                 m.invoke(real, *x)
@@ -98,56 +141,63 @@ object GameTools {
 
         private fun key(e: KeyEvent): Boolean {
             val k = e.keyCode
-            if (k == KeyEvent.KEYCODE_BACK || k == 24 || k == 25) return false
-            if (binding && point != null) {
-                App.write(cfg(pkg, "keys"), App.read(cfg(pkg, "keys")) + "$k,${point!![0]},${point!![1]}\n")
+            if (binding && point != null && e.action == KeyEvent.ACTION_UP) {
+                val line = "$k,${point!![0]},${point!![1]}\n"
+                val f = cfg(pkg, "keys")
+                App.write(f, App.read(f) + line)
                 binding = false
                 point = null
-                toast("Bound ${KeyEvent.keyCodeToString(k)}")
+                toast("Bound key $k")
                 return true
             }
-            for (line in App.read(cfg(pkg, "keys")).split("\n")) {
-                val q = line.split(",")
-                if (q.size < 3 || q[0].toIntOrNull() != k) continue
-                val d = a.window.decorView
-                if (e.action == KeyEvent.ACTION_DOWN && !down.containsKey(k)) {
-                    down[k] = floatArrayOf(q[1].toFloat() * d.width, q[2].toFloat() * d.height)
-                    send(k, true)
-                } else if (e.action == KeyEvent.ACTION_UP && down.containsKey(k)) {
-                    send(k, false)
-                    down.remove(k)
-                }
-                return true
+            if (e.action != KeyEvent.ACTION_DOWN && e.action != KeyEvent.ACTION_UP) return false
+            val map = App.read(cfg(pkg, "keys")).lines().mapNotNull { line ->
+                val p = line.split(",")
+                if (p.size < 3) null else Triple(p[0].toIntOrNull() ?: return@mapNotNull null, p[1].toFloat(), p[2].toFloat())
             }
-            return false
+            val hit = map.filter { it.first == k }
+            if (hit.isEmpty()) return false
+            val press = e.action == KeyEvent.ACTION_DOWN
+            val d = a.window.decorView
+            for (t in hit) {
+                inject(t.second * d.width, t.third * d.height, press, k)
+            }
+            return true
         }
 
-        private fun send(key: Int, press: Boolean) {
+        private fun inject(x: Float, y: Float, press: Boolean, enKey: Int) {
             val now = SystemClock.uptimeMillis()
-            val n = down.size
-            if (press && n == 1) downTime = now
-            val pp = Array(n) { MotionEvent.PointerProperties() }
+            if (press) {
+                if (down.isEmpty()) downTime = now
+                down[enKey] = floatArrayOf(x, y)
+            } else {
+                down.remove(enKey)
+            }
+            val n = down.size.coerceAtLeast(1)
+            val pp = Array(n) { MotionEvent.PointerProperties().apply { id = it; toolType = MotionEvent.TOOL_TYPE_FINGER } }
             val pc = Array(n) { MotionEvent.PointerCoords() }
             var i = 0
             var idx = 0
-            for ((enKey, enVal) in down) {
-                pp[i].id = enKey % 32
-                pp[i].toolType = MotionEvent.TOOL_TYPE_FINGER
-                pc[i].x = enVal[0]
-                pc[i].y = enVal[1]
-                pc[i].pressure = 1f
-                pc[i].size = 1f
+            for ((key, xy) in down) {
+                pc[i].x = xy[0]; pc[i].y = xy[1]; pc[i].pressure = 1f; pc[i].size = 1f
                 if (enKey == key) idx = i
                 i++
             }
-            val act = if (n == 1) {
+            if (down.isEmpty()) {
+                pc[0].x = x; pc[0].y = y; pc[0].pressure = 1f; pc[0].size = 1f
+            }
+            val act = if (n == 1 || down.isEmpty()) {
                 if (press) MotionEvent.ACTION_DOWN else MotionEvent.ACTION_UP
             } else {
                 (if (press) MotionEvent.ACTION_POINTER_DOWN else MotionEvent.ACTION_POINTER_UP) or (idx shl 8)
             }
-            val m = MotionEvent.obtain(downTime, now, act, n, pp, pc, 0, 0, 1f, 1f, 0, 0, 0x1002, 0)
-            real?.dispatchTouchEvent(m)
-            m.recycle()
+            try {
+                val m = MotionEvent.obtain(downTime, now, act, n.coerceAtLeast(1), pp, pc, 0, 0, 1f, 1f, 0, 0, 0x1002, 0)
+                real?.dispatchTouchEvent(m)
+                m.recycle()
+            } catch (t: Throwable) {
+                App.logThrowable("inject touch", t)
+            }
         }
 
         private fun play() {
@@ -159,13 +209,17 @@ object GameTools {
                 t += q[0].toLongOrNull() ?: 0L
                 val delay = t
                 h.postDelayed({
-                    val m = MotionEvent.obtain(
-                        start, SystemClock.uptimeMillis(),
-                        q[1].toInt(), q[2].toFloat(), q[3].toFloat(), 0
-                    )
-                    m.source = 0x1002
-                    real?.dispatchTouchEvent(m)
-                    m.recycle()
+                    try {
+                        val m = MotionEvent.obtain(
+                            start, SystemClock.uptimeMillis(),
+                            q[1].toInt(), q[2].toFloat(), q[3].toFloat(), 0
+                        )
+                        m.source = 0x1002
+                        real?.dispatchTouchEvent(m)
+                        m.recycle()
+                    } catch (ex: Throwable) {
+                        App.logThrowable("macro play", ex)
+                    }
                 }, delay)
             }
         }
@@ -177,30 +231,225 @@ object GameTools {
                 "Bind key / gamepad button",
                 if (recording) "■ Stop macro recording" else "● Record macro",
                 "▶ Play macro",
-                "Clear key bindings"
+                "Clear key bindings",
+                if (padEnabled(pkg)) "Hide on-screen gamepad" else "Show on-screen gamepad",
+                if (statusEnabled(pkg)) "Hide performance overlay" else "Show performance overlay",
+                "Gamepad opacity / size…",
+                "Exit"
             )
             AlertDialog.Builder(a).setTitle("🎮 Falcon Game Controls").setItems(items) { _, w ->
                 when (w) {
-                    0 -> {
-                        binding = true
-                        point = null
-                        toast("Tap the game button position")
-                    }
+                    0 -> { binding = true; point = null; toast("Tap the game button position") }
                     1 -> {
                         if (recording) {
                             App.write(cfg(pkg, "macro"), macro.toString())
                             toast("Macro saved")
                         } else {
-                            macro.setLength(0)
-                            last = 0
-                            toast("Recording…")
+                            macro.setLength(0); last = 0; toast("Recording…")
                         }
                         recording = !recording
                     }
                     2 -> play()
-                    else -> cfg(pkg, "keys").delete()
+                    3 -> { cfg(pkg, "keys").delete(); toast("Bindings cleared") }
+                    4 -> {
+                        val off = cfg(pkg, "pad_off")
+                        if (off.exists()) {
+                            off.delete()
+                            (a.window.decorView as? ViewGroup)?.let { installPad(it) }
+                        } else {
+                            off.writeText("1")
+                            padRoot?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                            padRoot = null
+                        }
+                    }
+                    5 -> {
+                        val off = cfg(pkg, "status_off")
+                        if (off.exists()) {
+                            off.delete()
+                            (a.window.decorView as? ViewGroup)?.let { installStatus(it) }
+                        } else {
+                            off.writeText("1")
+                            statusView?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                            statusView = null
+                        }
+                    }
+                    6 -> tunePad()
                 }
             }.show()
+        }
+
+        private fun tunePad() {
+            val box = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(32, 24, 32, 24)
+            }
+            val opLabel = TextView(a).apply { text = "Opacity ${(opacity(pkg) * 100).toInt()}%"; setTextColor(Color.WHITE) }
+            val op = SeekBar(a).apply {
+                max = 75
+                progress = ((opacity(pkg) - 0.25f) * 100).toInt().coerceIn(0, 75)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                        val v = 0.25f + p / 100f
+                        App.write(cfg(pkg, "opacity"), v.toString())
+                        opLabel.text = "Opacity ${(v * 100).toInt()}%"
+                        padRoot?.alpha = v
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar?) {}
+                    override fun onStopTrackingTouch(s: SeekBar?) {}
+                })
+            }
+            val scLabel = TextView(a).apply { text = "Button size ${(btnScale(pkg) * 100).toInt()}%"; setTextColor(Color.WHITE) }
+            val sc = SeekBar(a).apply {
+                max = 100
+                progress = ((btnScale(pkg) - 0.6f) / 1.0f * 100).toInt().coerceIn(0, 100)
+                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                    override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                        val v = 0.6f + p / 100f
+                        App.write(cfg(pkg, "btnscale"), v.toString())
+                        scLabel.text = "Button size ${(v * 100).toInt()}%"
+                    }
+                    override fun onStartTrackingTouch(s: SeekBar?) {}
+                    override fun onStopTrackingTouch(s: SeekBar?) {
+                        padRoot?.let { (it.parent as? ViewGroup)?.removeView(it) }
+                        padRoot = null
+                        if (padEnabled(pkg)) (a.window.decorView as? ViewGroup)?.let { installPad(it) }
+                    }
+                })
+            }
+            box.addView(opLabel); box.addView(op); box.addView(scLabel); box.addView(sc)
+            AlertDialog.Builder(a).setTitle("Gamepad look").setView(box)
+                .setPositiveButton("OK", null).show()
+        }
+
+        fun installPad(root: ViewGroup) {
+            if (padRoot != null) return
+            val scale = btnScale(pkg)
+            val dp = a.resources.displayMetrics.density
+            fun sz(v: Int) = (v * dp * scale).toInt()
+            fun btn(label: String, gx: Float, gy: Float): TextView {
+                return TextView(a).apply {
+                    text = label
+                    textSize = 13f * scale
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(0x990a1a3a.toInt())
+                        setStroke(2, 0xff00bfff.toInt())
+                    }
+                    setOnTouchListener { _, e ->
+                        when (e.actionMasked) {
+                            MotionEvent.ACTION_DOWN -> {
+                                inject(gx * root.width, gy * root.height, true, label.hashCode())
+                                alpha = 1f
+                                true
+                            }
+                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                inject(gx * root.width, gy * root.height, false, label.hashCode())
+                                alpha = opacity(pkg)
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                }
+            }
+            val layer = FrameLayout(a).apply {
+                tag = "geo-pad"
+                alpha = opacity(pkg)
+            }
+            val left = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+            }
+            val mid = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            mid.addView(btn("◀", 0.08f, 0.72f), sz(48), sz(48))
+            mid.addView(btn("●", 0.14f, 0.72f), sz(40), sz(40))
+            mid.addView(btn("▶", 0.20f, 0.72f), sz(48), sz(48))
+            left.addView(btn("▲", 0.14f, 0.62f), sz(48), sz(48))
+            left.addView(mid)
+            left.addView(btn("▼", 0.14f, 0.82f), sz(48), sz(48))
+            layer.addView(left, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
+                leftMargin = sz(12); bottomMargin = sz(24)
+            })
+            val right = LinearLayout(a).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+            }
+            val rMid = LinearLayout(a).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+            rMid.addView(btn("□", 0.78f, 0.72f), sz(48), sz(48))
+            rMid.addView(btn("○", 0.86f, 0.72f), sz(48), sz(48))
+            right.addView(btn("△", 0.82f, 0.62f), sz(48), sz(48))
+            right.addView(rMid)
+            right.addView(btn("✕", 0.82f, 0.82f), sz(48), sz(48))
+            layer.addView(right, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+                rightMargin = sz(12); bottomMargin = sz(24)
+            })
+            val topBar = LinearLayout(a).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            topBar.addView(btn("L", 0.12f, 0.12f), sz(56), sz(36))
+            topBar.addView(btn("SEL", 0.40f, 0.12f), sz(56), sz(36))
+            topBar.addView(btn("START", 0.55f, 0.12f), sz(64), sz(36))
+            topBar.addView(btn("R", 0.88f, 0.12f), sz(56), sz(36))
+            layer.addView(topBar, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP).apply {
+                topMargin = sz(48)
+            })
+            root.addView(layer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            padRoot = layer
+        }
+
+        fun installStatus(root: ViewGroup) {
+            if (statusView != null) return
+            val tv = TextView(a).apply {
+                textSize = 11f
+                setTextColor(0xff00bfff.toInt())
+                setBackgroundColor(0x99080808.toInt())
+                setPadding(14, 6, 14, 6)
+                tag = "geo-status"
+            }
+            root.addView(
+                tv,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.END
+                ).apply { bottomMargin = 8; rightMargin = 8 }
+            )
+            statusView = tv
+            updateStatus(tv)
+            h.post(object : Runnable {
+                override fun run() {
+                    if (statusView == null) return
+                    updateStatus(statusView!!)
+                    h.postDelayed(this, 1000)
+                }
+            })
+        }
+
+        private fun updateStatus(tv: TextView) {
+            try {
+                val mem = android.app.ActivityManager.MemoryInfo()
+                (a.getSystemService(Activity.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mem)
+                val ram = ((mem.totalMem - mem.availMem) * 100 / mem.totalMem).toInt()
+                val rx = android.net.TrafficStats.getTotalRxBytes()
+                val tx = android.net.TrafficStats.getTotalTxBytes()
+                val lastRx = (tv.getTag(0x51) as? Long) ?: rx
+                val lastTx = (tv.getTag(0x52) as? Long) ?: tx
+                tv.setTag(0x51, rx)
+                tv.setTag(0x52, tx)
+                val downKb = ((rx - lastRx) / 1024).coerceAtLeast(0)
+                val upKb = ((tx - lastTx) / 1024).coerceAtLeast(0)
+                val cpu = try {
+                    File("/proc/loadavg").readText().split(" ")[0]
+                } catch (_: Throwable) {
+                    "—"
+                }
+                tv.text = "FPS~$fps  ↓${downKb} ↑${upKb} KB/s  RAM $ram%  CPU $cpu"
+            } catch (_: Throwable) {
+                tv.text = "status n/a"
+            }
         }
     }
 }

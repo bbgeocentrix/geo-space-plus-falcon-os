@@ -57,6 +57,10 @@ class Recorder : Service() {
                 override fun onStop() { stopSelf() }
             }, null)
             val dm = resources.displayMetrics
+            if (intent.getBooleanExtra("shot", false)) {
+                capture(dm.widthPixels, dm.heightPixels, dm.densityDpi)
+                return START_NOT_STICKY
+            }
             val w = 720
             val h = (720 * dm.heightPixels / dm.widthPixels) / 2 * 2
             val out = File(Store.dir(this, "Recordings"), "falcon-${System.currentTimeMillis()}.mp4")
@@ -82,6 +86,41 @@ class Recorder : Service() {
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    /** Saves one frame of the screen, so cloned apps are captured too. */
+    private fun capture(w: Int, h: Int, dpi: Int) {
+        val main = android.os.Handler(mainLooper)
+        val reader = android.media.ImageReader.newInstance(w, h, android.graphics.PixelFormat.RGBA_8888, 2)
+        v = p?.createVirtualDisplay(
+            "geo-shot", w, h, dpi,
+            android.hardware.display.DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            reader.surface, null, null
+        )
+        // Wait for the permission dialog and menu to close.
+        main.postDelayed({
+            var message = "Screenshot failed"
+            try {
+                reader.acquireLatestImage()?.use { img ->
+                    val plane = img.planes[0]
+                    val full = android.graphics.Bitmap.createBitmap(
+                        plane.rowStride / plane.pixelStride, h, android.graphics.Bitmap.Config.ARGB_8888
+                    )
+                    full.copyPixelsFromBuffer(plane.buffer)
+                    val f = File(Store.dir(this, "Screenshots"), "falcon-${System.currentTimeMillis()}.png")
+                    f.outputStream().use {
+                        android.graphics.Bitmap.createBitmap(full, 0, 0, w, h)
+                            .compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
+                    }
+                    message = "Saved ${f.name}"
+                }
+            } catch (t: Throwable) {
+                App.logThrowable("Screenshot failed", t)
+            }
+            reader.close()
+            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+            stopSelf()
+        }, 900)
     }
 
     override fun onDestroy() {

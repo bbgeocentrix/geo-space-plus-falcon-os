@@ -50,7 +50,7 @@ import java.io.FileOutputStream
 open class Main : Activity() {
     protected open val isPanel = false
 
-    private val BG = 0xff050510.toInt()          // deep black-blue
+    private val BG = 0xff080808.toInt()          // black 2.0
     private val NEON = 0xff00bfff.toInt()        // neon blue
     private val ROYAL = 0xff1a237e.toInt()       // royal blue
     private val GLASS = 0xcc0a0a1a.toInt()       // translucent glass
@@ -101,6 +101,10 @@ open class Main : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun full() {
         window.decorView.systemUiVisibility = 5894
+        // Use the whole screen on notch / punch-hole phones.
+        if (Build.VERSION.SDK_INT >= 28) {
+            window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = 1 }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -157,7 +161,7 @@ open class Main : Activity() {
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(0x661a237e, 0x2200bfff, 0x330a0a1a)
         )
-        g.cornerRadius = dp(14).toFloat()
+        g.cornerRadius = dp(20).toFloat()
         g.setStroke(dp(1), 0x6600bfff)
         return g
     }
@@ -166,6 +170,15 @@ open class Main : Activity() {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(12), dp(16), dp(12), dp(12))
         setBackgroundColor(BG)
+        // Keep content clear of the camera cut-out.
+        if (Build.VERSION.SDK_INT >= 28) setOnApplyWindowInsetsListener { v, insets ->
+            val c = insets.displayCutout
+            v.setPadding(
+                dp(12) + (c?.safeInsetLeft ?: 0), dp(16) + (c?.safeInsetTop ?: 0),
+                dp(12) + (c?.safeInsetRight ?: 0), dp(12) + (c?.safeInsetBottom ?: 0)
+            )
+            insets
+        }
     }
 
     private fun splash() {
@@ -334,6 +347,29 @@ open class Main : Activity() {
         home()
     }
 
+    private var openFolder: String? = null
+
+    private fun folderOf(a: VApp) = sp.getString("folder_${a.key}", "").orEmpty()
+
+    private fun moveToFolder(a: VApp) {
+        val names = cache.map { folderOf(it.first) }.filter { it.isNotEmpty() }.distinct().sorted()
+        val items = (listOf("＋ New folder", "Main screen") + names).toTypedArray()
+        fun move(folder: String) {
+            sp.edit().putString("folder_${a.key}", folder).apply()
+            home()
+        }
+        pick("Move to folder", items) { w ->
+            if (w == 0) {
+                val e = EditText(this).apply { hint = "Folder name" }
+                AlertDialog.Builder(this).setTitle("New folder").setView(e)
+                    .setPositiveButton("Create") { _, _ ->
+                        val n = e.text.toString().trim()
+                        if (n.isNotEmpty()) move(n)
+                    }.setNegativeButton("Cancel", null).show()
+            } else move(if (w == 1) "" else items[w])
+        }
+    }
+
     private fun fill(holder: ScrollView) {
         val tiles = cache.filter { it.second.contains(query, true) }
         if (tiles.isEmpty() && cache.isEmpty()) {
@@ -349,7 +385,19 @@ open class Main : Activity() {
             return
         }
         holder.removeAllViews()
-        holder.addView(grid(tiles.map { (a, name, pic) ->
+        // Searching looks through every folder.
+        if (tiles.none { folderOf(it.first) == openFolder }) openFolder = null
+        val folder = openFolder
+        val shown = if (query.isNotEmpty()) tiles else tiles.filter { folderOf(it.first) == folder.orEmpty() }
+        val folders = mutableListOf<View>()
+        if (query.isEmpty()) {
+            val icon = { getDrawable(R.drawable.file)!!.mutate() }
+            if (folder != null) folders.add(card("◂ $folder", icon(), 44) { openFolder = null; fill(holder) })
+            else tiles.map { folderOf(it.first) }.filter { it.isNotEmpty() }.distinct().sorted().forEach { n ->
+                folders.add(card(n, icon(), 44) { openFolder = n; fill(holder) })
+            }
+        }
+        holder.addView(grid(folders + shown.map { (a, name, pic) ->
             card(if (a.userId > 0) "$name (${a.userId + 1})" else name, pic, 44) { launch(a) }.apply {
                 setOnLongClickListener { appMenu(a); true }
             }
@@ -357,9 +405,18 @@ open class Main : Activity() {
     }
 
     private fun home() {
+        try { AppTools.invalidateList() } catch (_: Throwable) {}
         if (isPanel) return
         val l = column()
-        l.addView(text("FALCON OS", if (sp.getInt("style", 0) == 1) 32f else 26f, -1))
+        val top = android.widget.FrameLayout(this)
+        top.addView(text("FALCON OS", if (sp.getInt("style", 0) == 1) 32f else 26f, -1),
+            android.widget.FrameLayout.LayoutParams(-1, -2))
+        top.addView(text("⋮", 24f, NEON).apply {
+            background = glass()
+            contentDescription = "Quick menu"
+            setOnClickListener { quickMenu(it) }
+        }, android.widget.FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
+        l.addView(top)
         l.addView(TextClock(this).apply {
             format24Hour = "yyyy:MM:dd   HH:mm:ss"
             format12Hour = "yyyy:MM:dd   HH:mm:ss"
@@ -479,6 +536,7 @@ open class Main : Activity() {
                         try {
                             status.text = "Starting $name…"
                             App.log("Launch: ${a.pkg} space=${a.userId + 1}")
+                            try { Notify.launch(this, label(a)) } catch (_: Throwable) {}
                             var started = BlackBoxCore.get().launchApk(a.pkg, a.userId)
                             if (!started) {
                                 App.log("Launch retry: ${a.pkg}")
@@ -488,6 +546,15 @@ open class Main : Activity() {
                             if (!started) {
                                 fail("Launch failed", "No launchable screen found for $name. Remove it and add it again.")
                                 return@runOnUiThread
+                            }
+                            val isGame = listOfNotNull(phoneApp, a.info).any {
+                                (Build.VERSION.SDK_INT >= 26 && it.category == android.content.pm.ApplicationInfo.CATEGORY_GAME) ||
+                                    it.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME != 0
+                            }
+                            // Respects a status line that was switched off by hand.
+                            if (isGame && overlayAccessGranted() && sp.getBoolean("stats", true)) {
+                                val i = Intent(this, Bubble::class.java).putExtra("game", true)
+                                if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
                             }
                             Handler(Looper.getMainLooper()).postDelayed({
                                 if (token == launchToken && cloneLaunchPending && !cloneLaunchPaused &&
@@ -528,71 +595,100 @@ open class Main : Activity() {
     // ---------- long press ----------
     private fun appMenu(a: VApp) {
         val name = label(a)
+        val netBlocked = sp.getBoolean("netblock_${a.key}", false)
+        val rootOn = sp.getBoolean("root_${a.key}", false)
+        val devOn = sp.getBoolean("devopts_${a.key}", false)
         val items = arrayOf(
-            "Open", "App info (storage, data, CPU, RAM)", "Add home screen shortcut", "Rename",
-            "Change icon", "Reset name and icon", "Clone to another space",
+            "Open",
+            "App info (storage, data, CPU, RAM, network)",
+            "Permissions manager",
+            "Internet block: " + if (netBlocked) "ON" else "OFF",
+            "Root access (OS only): " + if (rootOn) "ON" else "OFF",
+            "Developer options: " + if (devOn) "ON" else "OFF",
+            "Engine / launch mode",
             "Game controls: " + if (GameTools.enabled(a.pkg)) "ON" else "OFF",
-            "Force stop", "Clear data", "Remove", "Clear crash + cache",
+            "Add home screen shortcut",
+            "Rename",
+            "Change icon",
+            "Reset name and icon",
+            "Force stop",
+            "Clear data",
+            "Clear cache",
+            "Remove",
             if (GameTools.cfg(a.pkg, "nowebfix").exists()) "Web page fix: OFF" else "Web page fix: ON",
             if (sp.getBoolean("pin_${a.key}", false)) "Unpin from top" else "Pin to top",
-            "Compatibility check"
+            "Compatibility check",
+            "Move to folder"
         )
-        pick(name, items) { w ->
+        appSheet(a, items) { w ->
             try {
                 when (w) {
                     0 -> launch(a)
                     1 -> appInfo(a)
-                    2 -> shortcut(a)
-                    3 -> rename(a)
+                    2 -> permissionsManager(a)
+                    3 -> {
+                        sp.edit().putBoolean("netblock_${a.key}", !netBlocked).apply()
+                        Toast.makeText(this, if (!netBlocked) "Internet blocked for $name" else "Internet allowed for $name", Toast.LENGTH_SHORT).show()
+                    }
                     4 -> {
+                        sp.edit().putBoolean("root_${a.key}", !rootOn).apply()
+                        Toast.makeText(this, if (!rootOn) "Root access flagged ON (Falcon OS only)" else "Root access OFF", Toast.LENGTH_SHORT).show()
+                    }
+                    5 -> {
+                        sp.edit().putBoolean("devopts_${a.key}", !devOn).apply()
+                        Toast.makeText(this, if (!devOn) "Developer options ON for clone" else "Developer options OFF", Toast.LENGTH_SHORT).show()
+                    }
+                    6 -> chooseMode(listOf(a))
+                    7 -> {
+                        if (GameTools.enabled(a.pkg)) GameTools.cfg(a.pkg, "on").delete()
+                        else App.write(GameTools.cfg(a.pkg, "on"), "1")
+                        BlackBoxCore.get().stopPackage(a.pkg, a.userId)
+                        Toast.makeText(this, "Game controls updated", Toast.LENGTH_SHORT).show()
+                    }
+                    8 -> shortcut(a)
+                    9 -> rename(a)
+                    10 -> {
                         iconTarget = a.key
                         startActivityForResult(
                             Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), 4
                         )
                     }
-                    5 -> {
+                    11 -> {
                         sp.edit().remove("name_${a.key}").apply()
                         iconFile(a.key).delete()
                         home()
                     }
-                    6 -> pick("Clone to", Array(AppTools.SPACES) { "Space ${it + 1}" }) { s ->
-                        if (AppTools.list().any { it.pkg == a.pkg && it.userId == s }) msg("Clone", "Already in Space ${s + 1}.")
-                        else work("Clone to Space ${s + 1}") { AppTools.cloneToSpace(this, a, s) }
-                    }
-                    7 -> {
-                        if (GameTools.enabled(a.pkg)) GameTools.cfg(a.pkg, "on").delete()
-                        else App.write(GameTools.cfg(a.pkg, "on"), "1")
-                        BlackBoxCore.get().stopPackage(a.pkg, a.userId)
-                    }
-                    8 -> BlackBoxCore.get().stopPackage(a.pkg, a.userId)
-                    9 -> confirm("Clear all data of $name in Space ${a.userId + 1}?") {
+                    12 -> BlackBoxCore.get().stopPackage(a.pkg, a.userId)
+                    13 -> confirm("Clear all data of $name?") {
                         BlackBoxCore.get().clearPackage(a.pkg, a.userId)
                         home()
                     }
-                    11 -> Thread {
+                    14 -> Thread {
                         AppTools.clearCache(a)
-                        runOnUiThread { Toast.makeText(this, "Cleared", Toast.LENGTH_SHORT).show() }
+                        runOnUiThread { Toast.makeText(this, "Cache cleared", Toast.LENGTH_SHORT).show() }
                     }.start()
-                    12 -> {
+                    15 -> confirm("Remove $name from Falcon OS?") {
+                        BlackBoxCore.get().uninstallPackageAsUser(a.pkg, a.userId)
+                        sp.edit().remove("name_${a.key}").remove("folder_${a.key}")
+                            .remove("netblock_${a.key}").remove("root_${a.key}").remove("devopts_${a.key}").apply()
+                        iconFile(a.key).delete()
+                        home()
+                    }
+                    16 -> {
                         val off = GameTools.cfg(a.pkg, "nowebfix")
                         if (off.exists()) off.delete() else App.write(off, "1")
                         BlackBoxCore.get().stopPackage(a.pkg, a.userId)
                     }
-                    13 -> {
+                    17 -> {
                         sp.edit().putBoolean("pin_${a.key}", !sp.getBoolean("pin_${a.key}", false)).apply()
                         cache = cache.sortedByDescending { sp.getBoolean("pin_${it.first.key}", false) }
                         home()
                     }
-                    14 -> Thread {
+                    18 -> Thread {
                         val r = Compat.report(this, a)
                         runOnUiThread { if (!isFinishing) msg(name, r) }
                     }.start()
-                    10 -> confirm("Remove $name from Space ${a.userId + 1}?") {
-                        BlackBoxCore.get().uninstallPackageAsUser(a.pkg, a.userId)
-                        sp.edit().remove("name_${a.key}").apply()
-                        iconFile(a.key).delete()
-                        home()
-                    }
+                    19 -> moveToFolder(a)
                 }
             } catch (t: Throwable) {
                 App.logThrowable("App menu failed: ${a.pkg}", t)
@@ -601,20 +697,192 @@ open class Main : Activity() {
         }
     }
 
-    private fun appInfo(a: VApp) {
-        Toast.makeText(this, "Measuring…", Toast.LENGTH_SHORT).show()
+    /** Per-clone permission on/off list (prefs + engine where available). */
+    private fun permissionsManager(a: VApp) {
+        val known = arrayOf(
+            "INTERNET", "CAMERA", "RECORD_AUDIO", "ACCESS_FINE_LOCATION",
+            "READ_CONTACTS", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE",
+            "POST_NOTIFICATIONS", "BLUETOOTH", "ACCESS_WIFI_STATE"
+        )
+        val d = Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            addView(appHeader(a))
+            addView(text("Toggle permissions for this clone (Falcon OS).", 13f, NEON))
+            known.forEach { perm ->
+                val key = "perm_${a.key}_$perm"
+                val on = sp.getBoolean(key, true)
+                val row = text("${if (on) "✓" else "○"}  $perm", 14f, -1).apply {
+                    background = glass()
+                    setPadding(dp(14), dp(12), dp(14), dp(12))
+                    setOnClickListener {
+                        val now = !sp.getBoolean(key, true)
+                        sp.edit().putBoolean(key, now).apply()
+                        text = "${if (now) "✓" else "○"}  $perm"
+                    }
+                }
+                addView(row, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            }
+        }
+        showGlass(d, box)
+    }
+
+    /** App name above the logo; package, version and ABI below it. */
+    private fun appHeader(a: VApp) = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        addView(text(label(a), 18f, -1))
+        addView(ImageView(this@Main).apply { setImageDrawable(icon(a)) }, dp(64), dp(64))
+        addView(text(a.pkg, 12f, NEON))
+        val meta = text("Version …", 12f, -1)
+        addView(meta)
         Thread {
+            val line = appMeta(a)
+            runOnUiThread { meta.text = line }
+        }.start()
+    }
+
+    private fun appMeta(a: VApp): String = try {
+        val apk = a.info.sourceDir
+        val ver = packageManager.getPackageArchiveInfo(apk, 0)?.versionName ?: "?"
+        val abis = sortedSetOf<String>()
+        val files = File(apk).parentFile?.listFiles()?.filter { it.name.endsWith(".apk") } ?: listOf(File(apk))
+        files.forEach { f ->
+            java.util.zip.ZipFile(f).use { z ->
+                for (e in z.entries()) {
+                    val p = e.name.split('/')
+                    if (p.size > 2 && p[0] == "lib" && e.name.endsWith(".so")) abis.add(p[1])
+                }
+            }
+        }
+        "Version $ver  •  ${if (abis.isEmpty()) "No native code" else abis.joinToString()}"
+    } catch (t: Throwable) {
+        App.logThrowable("Read app version failed: ${a.pkg}", t)
+        "Version / ABI not available"
+    }
+
+    private fun appSheet(a: VApp, items: Array<String>, onPick: (Int) -> Unit) {
+        val d = Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            addView(appHeader(a))
+            items.forEachIndexed { n, s ->
+                addView(text(s, 15f, -1).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = glass()
+                    setPadding(dp(16), dp(12), dp(16), dp(12))
+                    setOnClickListener { d.dismiss(); onPick(n) }
+                }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+            }
+        }
+        showGlass(d, box)
+    }
+
+    private fun showGlass(d: Dialog, content: View) {
+        d.setContentView(ScrollView(this).apply {
+            background = GradientDrawable().apply {
+                setColor(0xf2080808.toInt())
+                cornerRadius = dp(24).toFloat()
+                setStroke(dp(1), NEON)
+            }
+            addView(content)
+        })
+        d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
+        d.show()
+    }
+
+    private fun appInfo(a: VApp) {
+        val d = Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar)
+        val stats = text("Measuring…", 14f, -1)
+        fun measure() = Thread {
             val report = try {
                 val mb = { n: Long -> "%.1f MB".format(n / 1048576.0) }
-                "Package: ${a.pkg}\nSpace: ${a.userId + 1}\n" +
-                    "App files: ${mb(AppTools.codeSize(a))}\nData: ${mb(AppTools.dataSize(a))}\nCache: ${mb(AppTools.cacheSize(a))}\n" +
-                    "Shared / OBB: ${mb(AppTools.externalSize(a))}\n${AppTools.usage(a.pkg)}"
+                "Package: ${a.pkg}\n" +
+                    "App files: ${mb(AppTools.codeSize(a))}\nData: ${mb(AppTools.dataSize(a))}\n" +
+                    "Cache: ${mb(AppTools.cacheSize(a))}\nShared / OBB: ${mb(AppTools.externalSize(a))}\n" +
+                    "Internet block: ${if (sp.getBoolean("netblock_${a.key}", false)) "ON" else "OFF"}\n" +
+                    "Root flag: ${if (sp.getBoolean("root_${a.key}", false)) "ON" else "OFF"}\n" +
+                    AppTools.usage(a.pkg)
             } catch (t: Throwable) {
                 App.logThrowable("App info failed", t)
                 "Could not read app info."
             }
-            runOnUiThread { if (!isFinishing) msg(label(a), report) }
+            runOnUiThread { stats.text = report }
         }.start()
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(16), dp(16), dp(16))
+            addView(appHeader(a))
+            addView(stats)
+            addView(button("disk", "Clear cache") {
+                Thread { AppTools.clearCache(a); measure() }.start()
+            })
+            addView(button("off", "Clear data") {
+                confirm("Clear all data of ${label(a)}?") {
+                    BlackBoxCore.get().clearPackage(a.pkg, a.userId)
+                    measure()
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
+        showGlass(d, box)
+        measure()
+    }
+
+    // ---------- top-right quick menu ----------
+    private fun quickMenu(anchor: View) {
+        val m = android.widget.PopupMenu(this, anchor)
+        listOf("Restart Falcon OS", "Clear Falcon OS cache", "Restart app")
+            .forEachIndexed { n, s -> m.menu.add(0, n, n, s) }
+        m.setOnMenuItemClickListener {
+            when (it.itemId) {
+                0 -> busy("Restart Falcon OS") {
+                    AppTools.killAll(this)
+                    cache = loadTiles()
+                    "All cloned apps stopped and Falcon OS reloaded."
+                }
+                1 -> clearAllCache()
+                2 -> confirm("Restart GEO Space? Running cloned apps will close.") { restartApp() }
+            }
+            true
+        }
+        m.show()
+    }
+
+    private fun restartApp() {
+        Thread {
+            try {
+                AppTools.killAll(this)
+            } catch (t: Throwable) {
+                App.logThrowable("Stop before restart failed", t)
+            }
+            runOnUiThread {
+                startActivity(Intent(this, Main::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }
+        }.start()
+    }
+
+    // ---------- install from GEO-Space/Apps ----------
+    private fun geoApps() {
+        Store.prepare(this)
+        val files = listOf("Apps/APK", "Apps/APKS", "Apps/XAPK", "Downloads")
+            .flatMap { Store.dir(this, it).listFiles()?.toList() ?: emptyList() }
+            .filter { it.isFile && it.extension.lowercase() in setOf("apk", "apks", "xapk", "apkm") }
+            .sortedBy { it.name.lowercase() }
+        if (files.isEmpty()) return msg(
+            "GEO-Space/Apps",
+            "No files found. Put them in:\n${Store.root(this).path}/Apps/APK, APKS or XAPK"
+        )
+        pick("Falcon OS installer", Array(files.size) { "${files[it].name}  (${files[it].length() / 1048576} MB)" }) { i ->
+            val f = files[i]
+            confirm("Install ${f.name} inside Falcon OS?\nIt is not installed on your phone.") {
+                work(f.name) { Importer.install(this, Uri.fromFile(f), 0, limit() - AppTools.totalUsed(this)) }
+            }
+        }
     }
 
     private fun rename(a: VApp) {
@@ -648,10 +916,11 @@ open class Main : Activity() {
 
     // ---------- add / import ----------
     private fun add() {
-        pick("Add app", arrayOf("Clone installed apps", "Import APK / APKS / XAPK files", "ⓘ  Folder info & setup guide")) { w ->
+        pick("Add app", arrayOf("Clone installed apps", "Import APK / APKS / XAPK files", "Install from GEO-Space/Apps", "ⓘ  Folder info & setup guide")) { w ->
             when (w) {
                 0 -> installed()
                 1 -> chooseFiles()
+                2 -> geoApps()
                 else -> setupGuide()
             }
         }
@@ -664,8 +933,8 @@ open class Main : Activity() {
         )
     }
 
-    private fun chooseSpace(then: (Int) -> Unit) =
-        pick("Install into", arrayOf("Space 1 (main)", "Space 2", "Space 3", "Space 4")) { then(it) }
+    /** New apps always go into the single main space. Older clones in other spaces still show. */
+    private fun chooseSpace(then: (Int) -> Unit) = then(0)
 
     private fun installed() {
         if (!App.engineReady) return msg("Virtual engine unavailable", App.engineError ?: "Check the Crash log.")
@@ -766,7 +1035,10 @@ open class Main : Activity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (resultCode != RESULT_OK || data == null) return
+        if (resultCode != RESULT_OK) return
+        // The screen-lock check returns no data.
+        if (requestCode == 5) return eraseAllData()
+        if (data == null) return
         when (requestCode) {
             2 -> {
                 val clip = data.clipData
@@ -777,6 +1049,12 @@ open class Main : Activity() {
                 val i = Intent(this, Recorder::class.java).putExtra("code", resultCode).putExtra("data", data)
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
                 if (isPanel) finish() else moveTaskToBack(true)
+            }
+            6 -> {
+                val i = Intent(this, Recorder::class.java)
+                    .putExtra("code", resultCode).putExtra("data", data).putExtra("shot", true)
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
+                if (isPanel) finish()
             }
             4 -> {
                 val key = iconTarget ?: return
@@ -974,10 +1252,16 @@ open class Main : Activity() {
     }
 
     private fun clearAllData() = confirm("Erase ALL data and logins of EVERY cloned app? This cannot be undone.") {
-        busy("Clear all data") {
-            val failed = AppTools.clearAllData(this)
-            if (failed.isEmpty()) "All app data cleared." else "Failed: ${failed.joinToString()}"
-        }
+        val guard = getSystemService(android.app.KeyguardManager::class.java)
+        @Suppress("DEPRECATION")
+        val ask = guard.createConfirmDeviceCredentialIntent("Clear all data", "Confirm your screen lock")
+        if (ask != null) startActivityForResult(ask, 5)
+        else msg("Screen lock needed", "Set a PIN, pattern or password on this phone first.")
+    }
+
+    private fun eraseAllData() = busy("Clear all data") {
+        val failed = AppTools.clearAllData(this)
+        if (failed.isEmpty()) "All app data cleared." else "Failed: ${failed.joinToString()}"
     }
 
     private fun showStatus() = busy("Falcon-Os status") { AppTools.status(this) }
@@ -1139,6 +1423,9 @@ open class Main : Activity() {
             )
             manager.createNotificationChannel(
                 NotificationChannel("bubble", "Falcon bubble", NotificationManager.IMPORTANCE_LOW)
+            )
+            manager.createNotificationChannel(
+                NotificationChannel("falcon", "Falcon OS", NotificationManager.IMPORTANCE_DEFAULT)
             )
         } catch (t: Throwable) {
             App.logThrowable("Create notification channels failed", t)
@@ -1553,18 +1840,12 @@ open class Main : Activity() {
     }
 
     private fun shot() {
-        Handler(Looper.getMainLooper()).postDelayed({
-            try {
-                val v = window.decorView
-                val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888)
-                v.draw(Canvas(b))
-                val f = File(Store.dir(this, "Screenshots"), "falcon-${System.currentTimeMillis()}.png")
-                FileOutputStream(f).use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                msg("Saved", f.path)
-            } catch (e: Exception) {
-                App.logThrowable("Screenshot save failed", e)
-            }
-        }, 400)
+        if (Recorder.running) {
+            Toast.makeText(this, "Stop recording first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        startActivityForResult(mpm.createScreenCaptureIntent(), 6)
     }
 
     @Deprecated("Deprecated in Java")

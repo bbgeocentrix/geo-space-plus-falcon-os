@@ -11,7 +11,8 @@ import java.io.File
  */
 object Store {
     private val SUB = arrayOf(
-        "Imports", "Screenshots", "Recordings", "Logs", "Icons", "Downloads", "OBB"
+        "Imports", "Screenshots", "Recordings", "Logs", "Icons", "Downloads",
+        "Android/data", "Android/obb", "Apps/APK", "Apps/APKS", "Apps/XAPK"
     )
 
     fun root(c: Context): File {
@@ -28,6 +29,13 @@ object Store {
     fun dir(c: Context, name: String): File = File(root(c), name).apply { mkdirs() }
 
     fun prepare(c: Context) {
+        // Move the old OBB folder to Android/obb when it is safe to do so.
+        val old = File(root(c), "OBB")
+        val obb = File(root(c), "Android/obb")
+        if (old.isDirectory && !obb.exists()) {
+            obb.parentFile?.mkdirs()
+            old.renameTo(obb)
+        }
         SUB.forEach { dir(c, it) }
         val internal = internalRoot(c)
         SUB.forEach { File(internal, it).mkdirs() }
