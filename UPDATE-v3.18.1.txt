@@ -1,0 +1,8 @@
+GEO Space 3.18.1 (build 29)
+
+BUILD FIX
+ - App.kt: removed @JvmField from lateinit var dir
+   Error was: "JvmField cannot be applied to lateinit property"
+ - dir is now a normal var with placeholder File(".") until attachBaseContext sets it
+
+No other source changes.
