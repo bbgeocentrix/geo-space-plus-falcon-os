@@ -400,23 +400,74 @@ object GameTools {
             padRoot = layer
         }
 
+        private var appRx = -1L
+        private var appTx = -1L
+        private var statusExpanded = false
+
         fun installStatus(root: ViewGroup) {
             if (statusView != null) return
+            val alphaPct = (
+                App.read(cfg(pkg, "status_alpha")).toIntOrNull()
+                    ?: App.read(File(App.dir, "status_alpha_default.txt")).toIntOrNull()
+                    ?: 55
+            ).coerceIn(15, 95)
+            val bgAlpha = (alphaPct * 255 / 100).coerceIn(40, 240)
             val tv = TextView(a).apply {
-                textSize = 11f
+                textSize = 10.5f
                 setTextColor(0xff00bfff.toInt())
-                setBackgroundColor(0x99080808.toInt())
-                setPadding(14, 6, 14, 6)
+                setBackgroundColor((bgAlpha shl 24) or 0x00080808)
+                setPadding(16, 8, 16, 8)
                 tag = "geo-status"
+                elevation = 6f
+                maxLines = 4
             }
-            root.addView(
-                tv,
-                FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    FrameLayout.LayoutParams.WRAP_CONTENT,
-                    Gravity.BOTTOM or Gravity.END
-                ).apply { bottomMargin = 8; rightMargin = 8 }
-            )
+            // Restored position or default bottom-end
+            val sx = App.read(cfg(pkg, "status_x")).toFloatOrNull()
+            val sy = App.read(cfg(pkg, "status_y")).toFloatOrNull()
+            val lp = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                if (sx == null) Gravity.BOTTOM or Gravity.END else Gravity.TOP or Gravity.START
+            ).apply {
+                if (sx == null) { bottomMargin = 8; rightMargin = 8 }
+                else { leftMargin = (sx * root.width.coerceAtLeast(1)).toInt(); topMargin = (sy!! * root.height.coerceAtLeast(1)).toInt() }
+            }
+            // Drag to move + tap to expand (full black) / outside concept via long-press collapse
+            var dX = 0f; var dY = 0f; var moved = false
+            tv.setOnTouchListener { v, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        dX = e.rawX - v.x; dY = e.rawY - v.y; moved = false; true
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        val nx = (e.rawX - dX).coerceIn(0f, (root.width - v.width).toFloat().coerceAtLeast(0f))
+                        val ny = (e.rawY - dY).coerceIn(0f, (root.height - v.height).toFloat().coerceAtLeast(0f))
+                        if (kotlin.math.abs(nx - v.x) + kotlin.math.abs(ny - v.y) > 6f) moved = true
+                        v.x = nx; v.y = ny
+                        // Side snap: if near left/right edge, shrink text size slightly
+                        val side = nx < root.width * 0.2f || nx > root.width * 0.7f
+                        v.scaleX = if (side) 0.92f else 1f
+                        v.scaleY = if (side) 0.92f else 1f
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        if (!moved) {
+                            // Tap: toggle full black vs mid transparent
+                            statusExpanded = !statusExpanded
+                            val aPct = if (statusExpanded) 95 else (App.read(cfg(pkg, "status_alpha")).toIntOrNull() ?: 55)
+                            val ba = (aPct.coerceIn(15, 95) * 255 / 100)
+                            tv.setBackgroundColor((ba shl 24) or 0x00080808)
+                        } else {
+                            // Persist relative position
+                            App.write(cfg(pkg, "status_x"), (v.x / root.width.coerceAtLeast(1)).toString())
+                            App.write(cfg(pkg, "status_y"), (v.y / root.height.coerceAtLeast(1)).toString())
+                        }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            root.addView(tv, lp)
             statusView = tv
             updateStatus(tv)
             h.post(object : Runnable {
@@ -430,23 +481,12 @@ object GameTools {
 
         private fun updateStatus(tv: TextView) {
             try {
-                val mem = android.app.ActivityManager.MemoryInfo()
-                (a.getSystemService(Activity.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mem)
-                val ram = ((mem.totalMem - mem.availMem) * 100 / mem.totalMem).toInt()
-                val rx = android.net.TrafficStats.getTotalRxBytes()
-                val tx = android.net.TrafficStats.getTotalTxBytes()
-                val lastRx = (tv.getTag(0x51) as? Long) ?: rx
-                val lastTx = (tv.getTag(0x52) as? Long) ?: tx
-                tv.setTag(0x51, rx)
-                tv.setTag(0x52, tx)
-                val downKb = ((rx - lastRx) / 1024).coerceAtLeast(0)
-                val upKb = ((tx - lastTx) / 1024).coerceAtLeast(0)
-                val cpu = try {
-                    File("/proc/loadavg").readText().split(" ")[0]
-                } catch (_: Throwable) {
-                    "—"
-                }
-                tv.text = "FPS~$fps  ↓${downKb} ↑${upKb} KB/s  RAM $ram%  CPU $cpu"
+                val uid = try { a.packageManager.getApplicationInfo(pkg, 0).uid } catch (_: Throwable) { -1 }
+                val label = try { a.packageManager.getApplicationLabel(a.packageManager.getApplicationInfo(pkg, 0)).toString() } catch (_: Throwable) { pkg }
+                val (snap, traffic) = StatusMetrics.snapshot(a, fps, pkg, label, uid, appRx, appTx)
+                appRx = traffic.first
+                appTx = traffic.second
+                tv.text = StatusMetrics.format(snap)
             } catch (_: Throwable) {
                 tv.text = "status n/a"
             }

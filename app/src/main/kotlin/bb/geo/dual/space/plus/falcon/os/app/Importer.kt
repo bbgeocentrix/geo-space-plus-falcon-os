@@ -143,10 +143,19 @@ object Importer {
             } catch (_: Throwable) {}
             val pkg = result.packageName
             if (result.success && pkg != null && obbNames.isNotEmpty()) {
-                val obbDir = BEnvironment.getExternalObbDir(pkg, userId).apply { mkdirs() }
+                // PRIMARY: write OBB only into GEO-Space/Android/obb/<pkg>/
+                val geoObb = Store.obbDir(c, pkg)
                 ZipFile(input).use { z ->
-                    for (n in obbNames) z.getEntry(n)?.let { save(z.getInputStream(it), File(obbDir, File(n).name)) }
+                    for (n in obbNames) {
+                        z.getEntry(n)?.let { entry ->
+                            val name = File(n).name
+                            save(z.getInputStream(entry), File(geoObb, name))
+                        }
+                    }
                 }
+                // ENGINE: auto-sync from GEO-Space so the virtual app can run
+                Store.syncObbToEngine(c, pkg, userId)
+                App.log("OBB → GEO-Space/Android/obb/$pkg (${obbNames.size}) + synced to engine")
             }
             return result
         } finally {

@@ -26,6 +26,9 @@ object Lock {
 
     fun left() { leftAt = SystemClock.elapsedRealtime() }
 
+    /** True when an app password is configured. */
+    fun isOn(c: Context): Boolean = sp(c).getString("pin", null) != null
+
     fun gate(a: Activity, run: () -> Unit = {}) {
         if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > 30000) unlocked = false
         leftAt = 0

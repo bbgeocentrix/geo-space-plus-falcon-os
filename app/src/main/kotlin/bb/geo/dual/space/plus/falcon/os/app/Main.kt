@@ -40,6 +40,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextClock
 import android.widget.TextView
+import android.widget.SeekBar
 import android.widget.Toast
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.entity.pm.InstallResult
@@ -248,6 +249,8 @@ open class Main : Activity() {
     override fun onResume() {
         super.onResume()
         Lock.gate(this)
+        // Auto-import APK/APKS/XAPK/… dropped into GEO-Space folders
+        try { AutoImport.scan(this) } catch (t: Throwable) { App.logThrowable("AutoImport", t) }
         if (permissionSettingsReturnPending && permissionFlowActive) {
             permissionSettingsReturnPending = false
             Handler(Looper.getMainLooper()).post { advanceStartupAccessFlow() }
@@ -332,7 +335,9 @@ open class Main : Activity() {
     }
 
     private fun loadTiles(): List<Triple<VApp, String, Drawable>> =
-        AppTools.list().map { Triple(it, label(it), icon(it)) }
+        AppTools.list()
+            .filter { !sp.getBoolean("hide_${it.key}", false) }
+            .map { Triple(it, label(it), icon(it)) }
             .sortedWith(order())
 
     /** Pinned apps first, then by name or by last use. */
@@ -530,6 +535,10 @@ open class Main : Activity() {
                         App.logThrowable("Create GEO-Space folders failed", t)
                     }
                     AppTools.repairIfStale(a)
+                    // OBB source of truth = GEO-Space; push into engine before run
+                    try { Store.syncObbToEngine(this, a.pkg, a.userId) } catch (t: Throwable) {
+                        App.logThrowable("OBB sync before launch", t)
+                    }
                     Engines.prepare(this, a, mode)
                     runOnUiThread {
                         if (token != launchToken || isFinishing || isDestroyed) return@runOnUiThread
@@ -598,6 +607,7 @@ open class Main : Activity() {
         val netBlocked = sp.getBoolean("netblock_${a.key}", false)
         val rootOn = sp.getBoolean("root_${a.key}", false)
         val devOn = sp.getBoolean("devopts_${a.key}", false)
+        val hidden = sp.getBoolean("hide_${a.key}", false)
         val items = arrayOf(
             "Open",
             "App info (storage, data, CPU, RAM, network)",
@@ -607,6 +617,7 @@ open class Main : Activity() {
             "Developer options: " + if (devOn) "ON" else "OFF",
             "Engine / launch mode",
             "Game controls: " + if (GameTools.enabled(a.pkg)) "ON" else "OFF",
+            "App hide / show: " + if (hidden) "HIDDEN" else "VISIBLE",
             "Add home screen shortcut",
             "Rename",
             "Change icon",
@@ -651,50 +662,66 @@ open class Main : Activity() {
                         }
                         Toast.makeText(this, "Game controls updated — use floating 🎮 icon", Toast.LENGTH_LONG).show()
                     }
-                    8 -> shortcut(a)
-                    9 -> rename(a)
-                    10 -> {
+                    8 -> {
+                        // App hide / show (password-protected list uses hide_ flags)
+                        val nowHidden = !sp.getBoolean("hide_${a.key}", false)
+                        if (nowHidden && Lock.isOn(this)) {
+                            Lock.gate(this) {
+                                sp.edit().putBoolean("hide_${a.key}", true).apply()
+                                Toast.makeText(this, "$name hidden", Toast.LENGTH_SHORT).show()
+                                home()
+                            }
+                        } else {
+                            sp.edit().putBoolean("hide_${a.key}", nowHidden).apply()
+                            Toast.makeText(this, if (nowHidden) "$name hidden" else "$name visible", Toast.LENGTH_SHORT).show()
+                            home()
+                        }
+                    }
+                    9 -> shortcut(a)
+                    10 -> rename(a)
+                    11 -> {
                         iconTarget = a.key
                         startActivityForResult(
                             Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), 4
                         )
                     }
-                    11 -> {
+                    12 -> {
                         sp.edit().remove("name_${a.key}").apply()
                         iconFile(a.key).delete()
                         home()
                     }
-                    12 -> BlackBoxCore.get().stopPackage(a.pkg, a.userId)
-                    13 -> confirm("Clear all data of $name?") {
+                    13 -> BlackBoxCore.get().stopPackage(a.pkg, a.userId)
+                    14 -> confirm("Clear all data of $name?") {
                         BlackBoxCore.get().clearPackage(a.pkg, a.userId)
                         home()
                     }
-                    14 -> Thread {
+                    15 -> Thread {
                         AppTools.clearCache(a)
                         runOnUiThread { Toast.makeText(this, "Cache cleared", Toast.LENGTH_SHORT).show() }
                     }.start()
-                    15 -> confirm("Remove $name from Falcon OS?") {
+                    16 -> confirm("Remove $name from Falcon OS?") {
                         BlackBoxCore.get().uninstallPackageAsUser(a.pkg, a.userId)
                         sp.edit().remove("name_${a.key}").remove("folder_${a.key}")
-                            .remove("netblock_${a.key}").remove("root_${a.key}").remove("devopts_${a.key}").apply()
+                            .remove("netblock_${a.key}").remove("root_${a.key}").remove("devopts_${a.key}")
+                            .remove("hide_${a.key}").apply()
                         iconFile(a.key).delete()
                         home()
                     }
-                    16 -> {
+                    17 -> {
                         val off = GameTools.cfg(a.pkg, "nowebfix")
                         if (off.exists()) off.delete() else App.write(off, "1")
                         BlackBoxCore.get().stopPackage(a.pkg, a.userId)
                     }
-                    17 -> {
+                    18 -> {
                         sp.edit().putBoolean("pin_${a.key}", !sp.getBoolean("pin_${a.key}", false)).apply()
                         cache = cache.sortedByDescending { sp.getBoolean("pin_${it.first.key}", false) }
                         home()
                     }
-                    18 -> Thread {
+                    19 -> Thread {
                         val r = Compat.report(this, a)
                         runOnUiThread { if (!isFinishing) msg(name, r) }
                     }.start()
-                    19 -> moveToFolder(a)
+                    20 -> moveToFolder(a)
                 }
             } catch (t: Throwable) {
                 App.logThrowable("App menu failed: ${a.pkg}", t)
@@ -1013,6 +1040,10 @@ open class Main : Activity() {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 progress.dismiss()
                 home()
+                val ok = report.lines().count { it.startsWith("✅") }
+                val fail = report.lines().count { it.startsWith("❌") }
+                if (ok > 0) Toast.makeText(this, "✓ $ok installed to Falcon OS", Toast.LENGTH_LONG).show()
+                if (fail > 0 && ok == 0) Toast.makeText(this, "✗ Install failed", Toast.LENGTH_LONG).show()
                 msg(title, report.toString())
             }
         }.start()
@@ -1061,6 +1092,16 @@ open class Main : Activity() {
                     .putExtra("code", resultCode).putExtra("data", data).putExtra("shot", true)
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
                 if (isPanel) finish()
+            }
+            7 -> {
+                val clip = data.clipData
+                val uris = if (clip != null) List(clip.itemCount) { clip.getItemAt(it).uri } else listOfNotNull(data.data)
+                var n = 0
+                for (u in uris) {
+                    val name = fileName(u, n++)
+                    if (ShareBridge.importToShared(this, u, name) != null) n++
+                }
+                Toast.makeText(this, "Imported to Shared Folder", Toast.LENGTH_SHORT).show()
             }
             4 -> {
                 val key = iconTarget ?: return
@@ -1140,6 +1181,7 @@ open class Main : Activity() {
     private fun menuItems(): List<Triple<String, String, () -> Unit>> = listOf(
             Triple("apps", "Clone apps", { installed() }),
             Triple("file", "Import files", { chooseFiles() }),
+            Triple("file", "Auto import GEO-Space", { AutoImport.scan(this); Toast.makeText(this, "Scanning GEO-Space folders…", Toast.LENGTH_SHORT).show() }),
             Triple("apps", "Multi run", { multiRun() }),
             Triple("apps", "Update clones", { updateClones() }),
             Triple("chip", "Task manager", { taskManager() }),
@@ -1163,11 +1205,17 @@ open class Main : Activity() {
             Triple("chip", "Device info", { deviceInfo() }),
             Triple("log", "Crash log", { msg("Last 30 lines", App.read(File(App.dir, "log.txt"))) }),
             Triple("file", "Export report", { shareDiagnostics() }),
+            Triple("disk", "Shared Folder", { openSharedFolder() }),
+            Triple("disk", "Private Storage", { openPrivateStorage() }),
+            Triple("apps", "Hidden apps", { showHiddenApps() }),
             Triple("gear", "App lock", { Lock.setup(this) }),
             Triple("off", "Kill all apps", { killAllApps() }),
             Triple("disk", "Clear all cache", { clearAllCache() }),
             Triple("off", "Clear all data", { clearAllData() }),
             Triple("chip", "Status", { showStatus() }),
+            Triple("chip", "Status overlay settings", { statusOverlaySettings() }),
+            Triple("gear", "Add-on modules", { modulesMenu() }),
+            Triple("gear", "Wireless debug / Shizuku", { Modules.wirelessDebug(this) }),
             Triple("off", "Minimize", { if (isPanel) finish() else moveTaskToBack(true); Unit })
         )
 
@@ -1271,6 +1319,60 @@ open class Main : Activity() {
 
     private fun showStatus() = busy("Falcon-Os status") { AppTools.status(this) }
 
+    private fun statusOverlaySettings() {
+        val lines = App.read(File(App.dir, "status_lines.txt")).toIntOrNull()?.coerceIn(2, 4) ?: 3
+        val alpha = App.read(File(App.dir, "status_alpha_default.txt")).toIntOrNull()?.coerceIn(15, 95) ?: 55
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 10) }
+        val lineLabel = TextView(this).apply { text = "Lines: $lines (2–4)"; setTextColor(0xffffffff.toInt()) }
+        val lineBar = SeekBar(this).apply {
+            max = 2; progress = lines - 2
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                    lineLabel.text = "Lines: ${p + 2} (2–4)"
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        val alphaLabel = TextView(this).apply { text = "Background transparency: $alpha% (25 mid / 75 solid)"; setTextColor(0xffffffff.toInt()) }
+        val alphaBar = SeekBar(this).apply {
+            max = 80; progress = (alpha - 15).coerceIn(0, 80)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                    alphaLabel.text = "Background transparency: ${p + 15}% (25 mid / 75 solid)"
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        box.addView(lineLabel); box.addView(lineBar); box.addView(alphaLabel); box.addView(alphaBar)
+        box.addView(TextView(this).apply {
+            text = "\n• Drag overlay to move (position saved per app)\n• Tap overlay = full black / mid transparent\n• Shows FPS, ↓↑ KB/s, ping, CPU/GPU temp, power, app data"
+            setTextColor(0xff00bfff.toInt()); textSize = 12f
+        })
+        AlertDialog.Builder(this).setTitle("Status overlay settings")
+            .setView(box)
+            .setPositiveButton("Save") { _, _ ->
+                App.write(File(App.dir, "status_lines.txt"), (lineBar.progress + 2).toString())
+                App.write(File(App.dir, "status_alpha_default.txt"), (alphaBar.progress + 15).toString())
+                // also as package-agnostic default key used when cfg missing
+                Toast.makeText(this, "Saved — reopen game / overlay to apply", Toast.LENGTH_LONG).show()
+            }
+            .setNeutralButton("Reset position") { _, _ ->
+                Toast.makeText(this, "Per-app position clears when that app's status_x/y files are removed", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun modulesMenu() {
+        val lines = Modules.statusLines(this)
+        val titles = Modules.ADDONS.map { it.title }.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Add-on modules")
+            .setMessage(lines)
+            .setItems(titles) { _, w -> Modules.openAddon(this, Modules.ADDONS[w].id) }
+            .setNegativeButton("Close", null).show()
+    }
+
     private fun runExtra(i: Intent) {
         val action = i.getStringExtra("action")
         val status = i.getBooleanExtra("status", false)
@@ -1319,16 +1421,165 @@ open class Main : Activity() {
 
     private fun folder() {
         Store.prepare(this)
+        val root = Store.root(this)
         val apks = Store.dir(this, "Imports").listFiles()?.filter {
             it.isFile && it.extension.lowercase() in listOf("apk", "apks", "xapk", "apkm")
         }.orEmpty()
+        val obbCount = try {
+            Store.obbRoot(this).walkTopDown().count { it.isFile && it.name.endsWith(".obb", true) }
+        } catch (_: Throwable) { 0 }
+        val msg = buildString {
+            appendLine(root.path)
+            appendLine()
+            appendLine("Android/data/  – app data")
+            appendLine("Android/obb/   – OBB files ($obbCount)")
+            appendLine("Apps/APK|APKS|XAPK|APKM|IPA|EXE|ISO")
+            appendLine("Downloads/  Shared/  Private/  Hides/")
+            appendLine()
+            appendLine("Put APK / APKS / XAPK in Imports (${apks.size} found).")
+        }
         val dialog = AlertDialog.Builder(this).setTitle("GEO-Space folder")
-            .setMessage("${Store.root(this).path}\n\nPut APK / APKS / XAPK files in Imports (${apks.size} found).")
+            .setMessage(msg)
             .setNegativeButton("Close", null)
         if (apks.isNotEmpty()) dialog.setPositiveButton("Import from folder") { _, _ ->
             multi("Imports", Array(apks.size) { apks[it].name }) { picked -> importFiles(picked.map { Uri.fromFile(apks[it]) }) }
         }
         dialog.show()
+    }
+
+    private fun openSharedFolder() {
+        Store.prepare(this)
+        val dir = Store.shared(this)
+        val open = {
+            val files = dir.listFiles()?.sortedBy { it.name.lowercase() }.orEmpty()
+            val labels = mutableListOf("📥 Import from primary (file picker)", "📂 Open folder path")
+            val acts = mutableListOf<() -> Unit>(
+                {
+                    startActivityForResult(
+                        Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+                            .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 7
+                    )
+                },
+                { msg("Shared path", dir.path) }
+            )
+            for (f in files) {
+                labels.add(f.name + if (f.isDirectory) "/" else "")
+                acts.add {
+                    AlertDialog.Builder(this).setTitle(f.name)
+                        .setItems(arrayOf("Open / view", "Share to primary apps", "Export to Downloads", "Delete")) { _, c ->
+                            when (c) {
+                                0 -> try {
+                                    startActivity(Intent.createChooser(
+                                        Intent(Intent.ACTION_VIEW).setDataAndType(Uri.fromFile(f), "*/*")
+                                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), f.name))
+                                } catch (t: Throwable) { Toast.makeText(this, t.message, Toast.LENGTH_SHORT).show() }
+                                1 -> ShareBridge.shareOut(this, f)
+                                2 -> {
+                                    val d = ShareBridge.exportToPrimaryDownloads(this, f)
+                                    Toast.makeText(this, if (d != null) "→ ${d.path}" else "Export failed", Toast.LENGTH_LONG).show()
+                                }
+                                3 -> { f.delete(); Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show() }
+                            }
+                        }.show()
+                }
+            }
+            AlertDialog.Builder(this).setTitle("Shared Folder")
+                .setMessage("Primary ↔ Falcon OS\n${dir.path}")
+                .setItems(labels.toTypedArray()) { _, w -> acts[w]() }
+                .setNegativeButton("Close", null).show()
+        }
+        if (Lock.isOn(this)) Lock.gate(this) { open() } else open()
+    }
+
+    private fun openPrivateStorage() {
+        Store.prepare(this)
+        val dir = Store.privateStorage(this)
+        val run = {
+            val vaults = PrivateVault.listVaults(this)
+            val plain = dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".vault") && !it.name.startsWith(".") }?.sortedBy { it.name.lowercase() }.orEmpty()
+            val labels = mutableListOf<String>()
+            val actions = mutableListOf<() -> Unit>()
+            labels.add("🔐 Encrypt a file from Shared…")
+            actions.add {
+                val shared = Store.shared(this).listFiles()?.filter { it.isFile }.orEmpty()
+                if (shared.isEmpty()) msg("Encrypt", "Put a file in Shared Folder first.")
+                else AlertDialog.Builder(this).setTitle("Encrypt from Shared")
+                    .setItems(Array(shared.size) { shared[it].name }) { _, w ->
+                        try {
+                            val out = PrivateVault.encryptFile(this, shared[w])
+                            Toast.makeText(this, "Encrypted → ${out.name}", Toast.LENGTH_LONG).show()
+                        } catch (t: Throwable) {
+                            msg("Encrypt failed", t.message ?: "?")
+                        }
+                    }.setNegativeButton("Cancel", null).show()
+            }
+            for (v in vaults) {
+                labels.add("🔓 ${v.name}")
+                actions.add {
+                    try {
+                        val dest = File(cacheDir, v.name.removeSuffix(".vault"))
+                        PrivateVault.decryptFile(this, v, dest)
+                        ShareBridge.shareOut(this, dest)
+                        Toast.makeText(this, "Decrypted (share sheet)", Toast.LENGTH_SHORT).show()
+                    } catch (t: Throwable) {
+                        msg("Decrypt failed", t.message ?: "Wrong lock / corrupt")
+                    }
+                }
+            }
+            for (p in plain) {
+                labels.add("📄 ${p.name}")
+                actions.add {
+                    AlertDialog.Builder(this).setTitle(p.name)
+                        .setItems(arrayOf("Encrypt to vault", "Share out", "Delete")) { _, c ->
+                            when (c) {
+                                0 -> try {
+                                    PrivateVault.encryptFile(this, p); p.delete()
+                                    Toast.makeText(this, "Encrypted", Toast.LENGTH_SHORT).show()
+                                } catch (t: Throwable) { msg("Error", t.message ?: "?") }
+                                1 -> ShareBridge.shareOut(this, p)
+                                2 -> { p.delete(); Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show() }
+                            }
+                        }.show()
+                }
+            }
+            if (labels.size == 1) labels.add("(no vault files yet)")
+            AlertDialog.Builder(this).setTitle("Private Storage (AES vault)")
+                .setMessage("${dir.path}\nFingerprint: ${PrivateVault.fingerprint(this)}")
+                .setItems(labels.toTypedArray()) { _, w -> if (w < actions.size) actions[w]() }
+                .setNegativeButton("Close", null).show()
+        }
+        if (Lock.isOn(this)) Lock.gate(this) { run() }
+        else {
+            msg("Private Storage", "Set an App lock first (Menu → App lock). Vault uses your lock PIN as the key.\n\n${dir.path}")
+        }
+    }
+
+    private fun showHiddenApps() {
+        val all = AppTools.list().filter { sp.getBoolean("hide_${it.key}", false) }
+        if (all.isEmpty()) return msg("Hidden apps", "No hidden apps.")
+        val run = {
+            val labels = Array(all.size) { label(all[it]) }
+            AlertDialog.Builder(this).setTitle("Hidden apps (${all.size})")
+                .setItems(labels) { _, w ->
+                    val a = all[w]
+                    AlertDialog.Builder(this).setTitle(label(a))
+                        .setItems(arrayOf("Show (unhide)", "Open", "Remove hide + open menu")) { _, c ->
+                            when (c) {
+                                0 -> {
+                                    sp.edit().putBoolean("hide_${a.key}", false).apply()
+                                    Thread { cache = loadTiles(); runOnUiThread { home() } }.start()
+                                    Toast.makeText(this, "Visible again", Toast.LENGTH_SHORT).show()
+                                }
+                                1 -> launch(a)
+                                2 -> {
+                                    sp.edit().putBoolean("hide_${a.key}", false).apply()
+                                    Thread { cache = loadTiles(); runOnUiThread { home(); appMenu(a) } }.start()
+                                }
+                            }
+                        }.setNegativeButton("Close", null).show()
+                }.setNegativeButton("Close", null).show()
+        }
+        if (Lock.isOn(this)) Lock.gate(this) { run() } else run()
     }
 
     private fun styles() = pick("OS style", STYLES) { sp.edit().putInt("style", it).apply(); home() }
