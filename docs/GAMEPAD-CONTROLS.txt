@@ -1,0 +1,116 @@
+## game pad controls fully update & use this file and i sended image use 
+
+
+[1] OVERLAY / ON-SCREEN TOUCH CONTROLS ICONS LIST
+
+△ Triangle        - Top action button
+○ Circle          - Right action button
+✕ Cross / X       - Bottom action button
+□ Square          - Left action button
+
+↑ ↓ ← → D-Pad     - Direction buttons, menu / movement
+◉ Analog Stick    - Left analog stick, main movement
+◉ Right Analog    - Optional, PSP eke original na, camera walata map karanna puluwan
+
+L                 - Left shoulder / trigger button
+R                 - Right shoulder / trigger button
+
+START             - Start / pause menu in game
+SELECT            - Select button
+⏸ Pause           - PPSSPP pause menu, save state / settings
+⏩ Fast-Forward    - Unthrottle, game speed fast karanna
+Custom 1-10       - Combo buttons, buttons 2k ekata press karanna
+Combo Key 0-4     - Old combo buttons
+
+[2] OVERLAY SETTINGS
+
+Settings > Controls > On-screen touch controls
+- On / Off karanna
+
+Settings > Controls > Edit touch control layout
+- Move: Button drag karala place change karanna
+- Resize: Button size loku / podi karanna
+- Customize: Button show / hide karanna
+- Snap / Grid: Buttons line ekata hadanna
+- Reset: Default layout ekata yanna
+- Back: Save karanna
+
+Button Style      - Button look eka change karanna
+Button Opacity    - 0 = invisible, 100 = full visible
+Auto-hide Buttons - Touch nokara hitiyoth buttons hide wenawa
+Haptic Feedback   - Button press kalama vibration
+Sticky D-Pad      - Finger slide kalath D-Pad press wela thiyenawa
+Disable D-Pad Diagonals - Diagonal direction off karanna
+Auto-centering Analog Stick - Touch karana thana analog center wenawa
+Keep First Button Pressed - Drag kalath first button eka press wela thiyenawa
+Gesture Mapping   - Screen background drag kalama analog / button wada karanna
+
+[3] KEYBINDING OPTIONS LIST
+
+Settings > Controls > Control Mapping
+
+PSP BUTTONS:
+Up / Down / Left / Right - D-Pad
+Triangle / Circle / Cross / Square
+L / R
+Start / Select
+Home / PS Button
+
+ANALOG:
+An.Up / An.Down / An.Left / An.Right
+RightAn.Up / RightAn.Down / RightAn.Left / RightAn.Right
+
+EMULATOR KEYS:
+Pause             - PPSSPP menu open karanna
+Fast-Forward      - Hold kalama speed fast
+Alt Speed 1 / 2   - Set karapu speed ekata toggle
+Save State        - Quick save
+Load State        - Quick load
+Next Slot         - Save slot change karanna
+Previous Slot     - Kalin slot ekata yanna
+Rewind            - Game eka passe yanna
+Screenshot        - Screenshot ganna
+Record            - Video record start / stop
+
+SPECIAL KEYS:
+Analog Limiter    - Analog stick eka bagayak witharak move karanna, walk karanna hodai
+Rapid Fire        - Hold kalama button eka repeat press wenawa
+AxisSwap          - Analog stick ekai D-Pad ekai maru karanna
+Custom 1-10       - Oyama hadana combo button
+
+PSP SYSTEM KEYS:
+Hold              - PSP hold switch
+Note              - Music / mute button
+Screen            - Screen button
+Wlan              - Wi-Fi switch
+Vol + / Vol -     - PSP volume buttons
+Remote Hold       - Remote hold switch
+
+[4] KEYBINDING HADANA WIDIYA
+
+1. Settings > Controls > Control Mapping yanna
+2. PSP button eka tap karanna, example: Cross
+3. Keyboard / gamepad eke oyata one button eka press karanna
+4. + icon eken ekama button ekata keys godak danna puluwan
+5. X icon eken bind eka delete karanna puluwan
+6. Auto Configure - Gamepad eka auto map karanna
+7. Clear All - Okkoma binds delete karanna
+8. Restore Default - Default binds danna
+9. Bind All - Ekak passe ekak okkoma map karanna
+
+[5] DEFAULT KEYBOARD KEYS
+
+D-Pad       = Arrow Keys ↑ ↓ ← →
+Cross X     = Z
+Circle O    = X
+Square □    = A
+Triangle △  = S
+L           = Q
+R           = W / E (version anuwa wenas wenna puluwan)
+Start       = Space / Enter
+Select      = V
+Analog      = I K J L
+Pause       = Esc
+
+Note: PPSSPP Gold ekai normal PPSSPP ekai controls ekama thama.
+Gold eken extra buttons enne na, developer support karanna thiyenne.
