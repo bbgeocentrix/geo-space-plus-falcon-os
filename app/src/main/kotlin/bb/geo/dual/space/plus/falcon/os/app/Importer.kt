@@ -48,6 +48,8 @@ object Importer {
         throw IOException("This app has no $mine code (it has ${abis.joinToString()}), so it cannot run here.")
     }
 
+    private fun entriesSize(l: List<*>): Int = l.size
+
     fun isSplitName(name: String): Boolean {
         val n = name.lowercase()
         return n.startsWith("config.") || n.startsWith("split_") || n.startsWith("split.")
@@ -85,21 +87,27 @@ object Importer {
             val archive = try {
                 ZipFile(input)
             } catch (e: IOException) {
-                throw IOException("Not a readable APK / APKS / XAPK (damaged or encrypted file)")
+                throw IOException("Not a readable APK / APKS / XAPK / APKM (damaged or encrypted file). Zip the bundle again and retry.")
             }
             archive.use { z ->
                 if (z.getEntry("BundleConfig.pb") != null)
                     throw IOException("AAB files cannot be installed. Use an APK, APKS or XAPK.")
                 if (z.getEntry("AndroidManifest.xml") == null) {
                     val all = Collections.list(z.entries()).filter { !it.isDirectory }
-                    z.getEntry("manifest.json")?.let { m ->
+                    (z.getEntry("manifest.json") ?: all.firstOrNull { it.name.endsWith("manifest.json", true) })?.let { m ->
                         pkgName = try {
-                            JSONObject(z.getInputStream(m).bufferedReader().readText()).optString("package_name")
+                            // XAPK uses package_name; some APKM bundles use packageName / package.
+                            val j = JSONObject(z.getInputStream(m).bufferedReader().readText())
+                            j.optString("package_name").ifBlank {
+                                j.optString("packageName").ifBlank { j.optString("package") }
+                            }
                         } catch (_: Exception) {
                             ""
                         }
                     }
                     var entries = all.filter { it.name.endsWith(".apk", true) }
+                    // APKM bundles sometimes nest one more zip level
+                    // (e.g. base.apk.zip) — handled below via extracted set.
                     // bundletool .apks: use splits/, never mix in standalones/
                     val splits = entries.filter { it.name.startsWith("splits/") }
                     entries = if (splits.isNotEmpty()) splits
@@ -115,12 +123,39 @@ object Importer {
                     obbNames.addAll(all.filter { it.name.endsWith(".obb", true) }.map { it.name })
                 }
             }
+            // v3.26: if the bundle only contained a nested zip (some .apkm),
+            // unpack one level and retry the same extraction once.
+            if (apks.isEmpty()) {
+                val nested = try { ZipFile(input) } catch (_: IOException) { null }
+                nested?.use { z ->
+                    val zipEntry = Collections.list(z.entries()).firstOrNull {
+                        !it.isDirectory && it.name.endsWith(".zip", true)
+                    }
+                    if (zipEntry != null) {
+                        val inner = File(dir, "inner.zip")
+                        save(z.getInputStream(zipEntry), inner)
+                        ZipFile(inner).use { iz ->
+                            val innerEntries = Collections.list(iz.entries()).filter { !it.isDirectory && it.name.endsWith(".apk", true) }
+                            val innerSplits = innerEntries.filter { it.name.startsWith("splits/") }
+                            (if (innerSplits.isNotEmpty()) innerSplits else innerEntries).forEachIndexed { n, e ->
+                                var nm = File(e.name).name
+                                if (entriesSize(innerEntries) > 1 && wrongCpuSplit(nm)) return@forEachIndexed
+                                if (File(dir, nm).exists()) nm = "${n}_$nm"
+                                val out = File(dir, nm)
+                                save(iz.getInputStream(e), out)
+                                apks.add(out)
+                            }
+                            obbNames.addAll(Collections.list(iz.entries()).filter { !it.isDirectory && it.name.endsWith(".obb", true) }.map { it.name })
+                        }
+                    }
+                }
+            }
             if (apks.isEmpty()) {
                 val single = File(dir, "base.apk")
                 if (!input.renameTo(single)) throw IOException("Cannot prepare APK")
                 apks.add(single)
             }
-            val names = listOf("base.apk", "base-master.apk", "$pkgName.apk", "universal.apk")
+            val names = listOf("base.apk", "base-master.apk", "master.apk", "$pkgName.apk", "universal.apk", "standalone.apk")
             var base = names.firstNotNullOfOrNull { w -> apks.firstOrNull { it.name.equals(w, true) } }
             if (base == null) base = apks.sortedByDescending { it.length() }.firstOrNull {
                 val n = it.name.lowercase()
@@ -142,16 +177,32 @@ object Importer {
                 else Notify.installFail(c, base!!.name, result.msg ?: "unknown")
             } catch (_: Throwable) {}
             val pkg = result.packageName
+            // v3.34: importing an already-cloned/removed app re-links its
+            // preserved GEO-Space files (data/obb/media) automatically.
+            if (result.success && pkg != null) {
+                try {
+                    val restored = Store.restorePreservedFiles(c, pkg, userId)
+                    if (restored) {
+                        App.log("Importer: preserved files restored for $pkg")
+                    }
+                } catch (t: Throwable) {
+                    App.logThrowable("Importer restore preserved", t)
+                }
+            }
             if (result.success && pkg != null && obbNames.isNotEmpty()) {
                 // PRIMARY: write OBB only into GEO-Space/Android/obb/<pkg>/
                 val geoObb = Store.obbDir(c, pkg)
-                ZipFile(input).use { z ->
-                    for (n in obbNames) {
-                        z.getEntry(n)?.let { entry ->
-                            val name = File(n).name
-                            save(z.getInputStream(entry), File(geoObb, name))
+                try {
+                    ZipFile(input).use { z ->
+                        for (n in obbNames) {
+                            z.getEntry(n)?.let { entry ->
+                                val name = File(n).name
+                                save(z.getInputStream(entry), File(geoObb, name))
+                            }
                         }
                     }
+                } catch (_: Throwable) {
+                    // OBB came from a nested zip; GEO-Space folder copy is best-effort here.
                 }
                 // ENGINE: auto-sync from GEO-Space so the virtual app can run
                 Store.syncObbToEngine(c, pkg, userId)

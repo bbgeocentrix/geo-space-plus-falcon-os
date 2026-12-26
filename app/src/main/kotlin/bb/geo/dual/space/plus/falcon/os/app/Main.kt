@@ -41,13 +41,12 @@ import android.widget.ScrollView
 import android.widget.TextClock
 import android.widget.TextView
 import android.widget.SeekBar
-import android.widget.Toast
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.entity.pm.InstallResult
 import java.io.File
 import java.io.FileOutputStream
 
-/** GEO-Space + Falcon OS host (Kotlin). BlackBox virtual space — no work profile. */
+/** GEO-Space + Falcon OS host (Kotlin). Falcon OS virtual space — no work profile. */
 open class Main : Activity() {
     protected open val isPanel = false
 
@@ -77,8 +76,9 @@ open class Main : Activity() {
     companion object {
         private val STYLES = arrayOf("Falcon", "Gaming", "Windows-like", "Ubuntu-like", "Apple-like")
         private const val OPEN = "bb.geo.OPEN_CLONE"
+        private const val REQ_ADDON_APK = 8
         /** Titles of menuItems(), shown in the floating button list. */
-        val SETTINGS = arrayOf("Clone apps", "Import files", "Multi run", "Update clones", "Task manager", "GEO folder", "Storage", "OS style", "Sort apps", "Power mode", "Rotate", "Sound", "Network", "Display", "Device settings", "Record", "Permissions", "Boot start", "Engine", "Device info", "Crash log", "Export report", "App lock", "Kill all apps", "Clear all cache", "Clear all data", "Status", "Minimize")
+        val SETTINGS = arrayOf("Clone apps", "Import files", "Multi run", "Update clones", "Task manager", "GEO folder", "Storage", "OS style", "Sort apps", "Power mode", "Performance", "Rotate", "Sound", "Network", "Notifications", "Intents", "Display", "Device settings", "Record", "Permissions", "Boot start", "Engine", "Device info", "Crash log", "Export report", "App lock", "Kill all apps", "Clear all cache", "Clear all data", "Status", "Minimize", "Shared Folder", "Private Storage", "Hidden apps")
     }
 
     override fun onCreate(b: Bundle?) {
@@ -96,6 +96,12 @@ open class Main : Activity() {
             ready = true
             home()
             Lock.gate(this) { openShortcut(intent) }
+        } else if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            // Shared into GEO-Space from primary apps: files -> Shared Folder,
+            // .apk/.apks/.xapk -> Falcon OS import.
+            ready = true
+            home()
+            handleShareIntent(intent)
         } else splash()
     }
 
@@ -129,8 +135,13 @@ open class Main : Activity() {
         if (isPanel) return
         requestedOrientation = sp.getInt("rot", 10)
         val mode = sp.getInt("power_mode", if (sp.getBoolean("perf", false)) 0 else 1)
-        val perf = mode == 0
-        val light = mode == 2
+        // v3.26 modes: 0=Ultra Performance, 1=Balanced, 2=Battery Saver, 3=Light.
+        // Old installs used 2=Light; migrate that once to the new Light index.
+        val migrated = if (sp.getBoolean("light", false) && mode == 2 && !sp.contains("pm_v326")) 3 else mode
+        if (migrated != mode) sp.edit().putInt("power_mode", migrated).apply()
+        sp.edit().putBoolean("pm_v326", true).apply()
+        val perf = migrated == 0
+        val light = migrated == 2 || migrated == 3
         sp.edit().putBoolean("perf", perf).putBoolean("light", light).apply()
         if (perf) window.addFlags(128) else window.clearFlags(128)
         if (Build.VERSION.SDK_INT >= 24) {
@@ -140,7 +151,7 @@ open class Main : Activity() {
             } catch (_: Exception) {
             }
         }
-        // Light mode: disable transition animations where possible
+        // Battery Saver / Light: disable transition animations where possible
         if (light) {
             try {
                 window.setWindowAnimations(0)
@@ -204,29 +215,72 @@ open class Main : Activity() {
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000 }
         l.addView(bar, LinearLayout.LayoutParams(dp(230), dp(8)).apply { topMargin = dp(16) })
         setContentView(l)
-        android.animation.ObjectAnimator.ofInt(bar, "progress", 0, 1000).setDuration(1500).start()
+        // v3.29 smooth/fast: Ultra opens fast; Battery/Light skips the bar animation.
+        val pm0 = try { sp.getInt("power_mode", 1) } catch (_: Throwable) { 1 }
+        val splashMs = when (pm0) { 0 -> 700L; 2, 3 -> 1100L; else -> 1200L }
+        if (pm0 == 2 || pm0 == 3) bar.progress = 1000
+        else android.animation.ObjectAnimator.ofInt(bar, "progress", 0, 1000).setDuration(splashMs).start()
         // Warm the app list while the splash is visible so home opens at once.
-        Thread { cache = loadTiles() }.start()
+        // Guarded (v3.25.1): a slow/failing engine list must never kill startup;
+        // home() loads tiles again off the UI thread when the cache is empty.
+        Thread {
+            try { cache = loadTiles() } catch (t: Throwable) { App.logThrowable("Splash warm load failed", t) }
+        }.start()
         Handler(Looper.getMainLooper()).postDelayed({
             if (isFinishing || isDestroyed) return@postDelayed
             ready = true
             try { Store.ensureFolders(this) } catch (_: Throwable) {}
-            if (!cloneLaunchPending) home()
-            checkStartupAccess()
+            // v3.25.1: home screen must always open even if engine/list fails.
+            try { if (!cloneLaunchPending) home() } catch (t: Throwable) {
+                App.logThrowable("home() failed at startup", t)
+                try { msg("GEO-Space", "Home failed to load (${t.message}). Open Menu → Crash log, then reopen the app.") } catch (_: Throwable) {}
+            }
+            try { checkStartupAccess() } catch (t: Throwable) { App.logThrowable("checkStartupAccess failed", t) }
             if (!App.engineReady) {
                 msg(
                     "Virtual engine not ready",
-                    App.engineError ?: "BlackBox initialization did not complete. Open Menu → Crash log."
+                    App.engineError ?: "Falcon OS initialization did not complete. Open Menu → Crash log."
                 )
             }
-            runExtra(intent)
-        }, 1500)
+            try { runExtra(intent) } catch (t: Throwable) { App.logThrowable("runExtra at startup failed", t) }
+        }, splashMs)
     }
 
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         setIntent(i)
-        if (i.action == OPEN) Lock.gate(this) { openShortcut(i) } else runExtra(i)
+        when {
+            i.action == OPEN -> Lock.gate(this) { openShortcut(i) }
+            i.action == Intent.ACTION_SEND || i.action == Intent.ACTION_SEND_MULTIPLE -> handleShareIntent(i)
+            else -> runExtra(i)
+        }
+    }
+
+    /** Primary -> Falcon OS share: APK bundles import, everything else -> Shared. */
+    private fun handleShareIntent(i: Intent) {
+        val uris = mutableListOf<Uri>()
+        if (i.action == Intent.ACTION_SEND_MULTIPLE) {
+            @Suppress("DEPRECATION")
+            i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)?.let { uris.addAll(it) }
+        } else {
+            @Suppress("DEPRECATION")
+            (i.getParcelableExtra<Uri>(Intent.EXTRA_STREAM))?.let { uris.add(it) }
+        }
+        if (uris.isEmpty()) return
+        val apks = uris.filter { u ->
+            val n = fileName(u, 0).lowercase()
+            n.endsWith(".apk") || n.endsWith(".apks") || n.endsWith(".xapk") || n.endsWith(".apkm")
+        }
+        val others = uris - apks.toSet()
+        for (u in others) {
+            try { ShareBridge.importToShared(this, u, fileName(u, 0)) } catch (t: Throwable) {
+                App.logThrowable("Share intent import failed", t)
+            }
+        }
+        if (others.isNotEmpty()) {
+            FalconTheme.toast(this, "${others.size} file(s) -> Shared Folder")
+        }
+        if (apks.isNotEmpty()) importFiles(apks)
     }
 
     private fun openShortcut(i: Intent) {
@@ -273,7 +327,7 @@ open class Main : Activity() {
         "?"
     }
 
-    private fun limit() = sp.getInt("quota", 65536) * 1048576L
+    private fun limit() = sp.getInt("quota", 1024) * 1048576L
 
     // ---------- names, icons ----------
     private fun label(a: VApp): String {
@@ -313,8 +367,9 @@ open class Main : Activity() {
         text(title, 11f, NEON).apply {
             maxLines = 2
             background = glass()
-            icon.setBounds(0, 0, dp(iconDp), dp(iconDp))
-            setCompoundDrawables(null, icon, null, null)
+            val ic = icon.mutate()
+            ic.setBounds(0, 0, dp(iconDp), dp(iconDp))
+            setCompoundDrawables(null, ic, null, null)
             compoundDrawablePadding = dp(4)
             setPadding(dp(4), dp(10), dp(4), dp(6))
             setOnClickListener { click() }
@@ -366,11 +421,11 @@ open class Main : Activity() {
         pick("Move to folder", items) { w ->
             if (w == 0) {
                 val e = EditText(this).apply { hint = "Folder name" }
-                AlertDialog.Builder(this).setTitle("New folder").setView(e)
+                FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("New folder").setView(e)
                     .setPositiveButton("Create") { _, _ ->
                         val n = e.text.toString().trim()
                         if (n.isNotEmpty()) move(n)
-                    }.setNegativeButton("Cancel", null).show()
+                    }.setNegativeButton("Cancel", null).show())
             } else move(if (w == 1) "" else items[w])
         }
     }
@@ -396,7 +451,7 @@ open class Main : Activity() {
         val shown = if (query.isNotEmpty()) tiles else tiles.filter { folderOf(it.first) == folder.orEmpty() }
         val folders = mutableListOf<View>()
         if (query.isEmpty()) {
-            val icon = { getDrawable(R.drawable.file)!!.mutate() }
+            val icon = { getDrawable(R.drawable.folder)!!.mutate() }
             if (folder != null) folders.add(card("◂ $folder", icon(), 44) { openFolder = null; fill(holder) })
             else tiles.map { folderOf(it.first) }.filter { it.isNotEmpty() }.distinct().sorted().forEach { n ->
                 folders.add(card(n, icon(), 44) { openFolder = n; fill(holder) })
@@ -422,6 +477,8 @@ open class Main : Activity() {
             setOnClickListener { quickMenu(it) }
         }, android.widget.FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
         l.addView(top)
+        // v3.38: app name + versions directly below the Falcon OS title.
+        l.addView(text("GEO Space  •  App v${version()}  •  Falcon OS v${version()}", 12f, NEON))
         l.addView(TextClock(this).apply {
             format24Hour = "yyyy:MM:dd   HH:mm:ss"
             format12Hour = "yyyy:MM:dd   HH:mm:ss"
@@ -429,13 +486,14 @@ open class Main : Activity() {
             setTextColor(-1)
             gravity = Gravity.CENTER
         })
-        val q = sp.getInt("quota", 65536)
+        val q = sp.getInt("quota", 1024)
         val status = text("GEO-Space  •  ${used / 1048576} / $q MB", 13f, if (used > limit()) 0xffff5555.toInt() else NEON)
         l.addView(status)
         val holder = ScrollView(this).apply { isFillViewport = true }
         // Keeps the keyboard closed until the search box is tapped.
         l.isFocusableInTouchMode = true
         l.addView(EditText(this).apply {
+            background = glass()
             hint = "Search apps"
             isSingleLine = true
             setText(query)
@@ -451,6 +509,29 @@ open class Main : Activity() {
             })
         })
         l.addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
+        // Lock-row (v3.25): Shared Folder | Hides | Private Storage — all
+        // open behind the device/app lock; labels show the lock state.
+        val lockRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(4), dp(6), dp(4), dp(2))
+        }
+        fun lockCard(title: String, locked: Boolean, click: () -> Unit) =
+            text(title + if (locked) " 🔒" else "", 11f, NEON).apply {
+                background = glass()
+                setPadding(dp(6), dp(10), dp(6), dp(10))
+                setOnClickListener { click() }
+            }
+        val lockOn = Lock.isOn(this)
+        // v3.25.1: count from the already-loaded cache; never query the engine
+        // synchronously on the UI thread while building the home screen.
+        val hiddenCount = try { cache.count { sp.getBoolean("hide_${it.first.key}", false) } } catch (_: Throwable) { 0 }
+        lockRow.addView(lockCard("Shared Folder", lockOn) { openSharedFolder() },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+        lockRow.addView(lockCard("Hides${if (hiddenCount > 0) " ($hiddenCount)" else ""}", true) { showHiddenApps() },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+        lockRow.addView(lockCard("Private Storage", true) { openPrivateStorage() },
+            LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+        l.addView(lockRow)
         val bar = LinearLayout(this)
         fun tool(i: String, s: String, f: () -> Unit) = bar.addView(
             button(i, s, f), LinearLayout.LayoutParams(0, dp(52), 1f).apply { setMargins(dp(3), dp(6), dp(3), 0) }
@@ -473,6 +554,22 @@ open class Main : Activity() {
             }
             used = AppTools.totalUsed(this)
             runOnUiThread { status.text = "GEO-Space  •  ${used / 1048576} / $q MB" }
+            // v3.34: automatic outdated-clone notice (throttled to 1/hour).
+            try {
+                val nowMs = System.currentTimeMillis()
+                if (App.engineReady && nowMs - sp.getLong("outdated_toast_at", 0) > 3600_000L) {
+                    val old = Compat.outdated(this)
+                    if (old.isNotEmpty()) {
+                        sp.edit().putLong("outdated_toast_at", nowMs).apply()
+                        val names = old.take(3).joinToString(", ") { label(it) }
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                FalconTheme.toast(this, "Update available: $names — Menu → Update clones", true)
+                            }
+                        }
+                    }
+                }
+            } catch (_: Throwable) {}
         }.start()
     }
 
@@ -535,17 +632,42 @@ open class Main : Activity() {
                         App.logThrowable("Create GEO-Space folders failed", t)
                     }
                     AppTools.repairIfStale(a)
+                    // v3.41: per-clone DPI — engine hook reads dpi_<pkg>.txt
+                    // and scales the clone Configuration before it starts.
+                    try {
+                        val d = sp.getInt("dpi_${a.key}", 0)
+                        val f = File(App.dir, "${a.pkg}.dpi")
+                        if (d > 0) f.writeText(d.toString()) else f.delete()
+                    } catch (_: Throwable) {}
+                    // v3.35: scan main GEO-Space folders for APKs added while
+                    // away; already-cloned packages get an "Updated" toast.
+                    try { AutoImport.scan(this) } catch (t: Throwable) { App.logThrowable("Launch auto-import", t) }
                     // OBB source of truth = GEO-Space; push into engine before run
                     try { Store.syncObbToEngine(this, a.pkg, a.userId) } catch (t: Throwable) {
                         App.logThrowable("OBB sync before launch", t)
                     }
+                    // v3.34: GEO-Space/Download <-> clone Download sync.
+                    try { Store.syncCloneDownloads(this, a.pkg, a.userId) } catch (t: Throwable) {
+                        App.logThrowable("Download sync before launch", t)
+                    }
+                    // v3.29 Web page fix wired: when ON (nowebfix file absent),
+                    // clear the clone cache before launch so a stale/broken
+                    // WebView cache (Facebook Lite black screen) is rebuilt.
+                    try {
+                        if (!GameTools.cfg(a.pkg, "nowebfix").exists()) AppTools.clearCache(a)
+                    } catch (t: Throwable) { App.logThrowable("Web page fix cache clear", t) }
                     Engines.prepare(this, a, mode)
                     runOnUiThread {
                         if (token != launchToken || isFinishing || isDestroyed) return@runOnUiThread
                         try {
                             status.text = "Starting $name…"
                             App.log("Launch: ${a.pkg} space=${a.userId + 1}")
-                            try { Notify.launch(this, label(a)) } catch (_: Throwable) {}
+                            // v3.29: no launch notification unless the user turned it ON
+                            // (Menu -> Notifications). Clone-posted notifications still
+                            // arrive in real time via the engine when notifications are ON.
+                            try {
+                                if (sp.getBoolean("launch_notif", false)) Notify.cloneEvent(this, label(a), a.pkg, "Running", icon(a))
+                            } catch (_: Throwable) {}
                             var started = BlackBoxCore.get().launchApk(a.pkg, a.userId)
                             if (!started) {
                                 App.log("Launch retry: ${a.pkg}")
@@ -560,15 +682,46 @@ open class Main : Activity() {
                                 (Build.VERSION.SDK_INT >= 26 && it.category == android.content.pm.ApplicationInfo.CATEGORY_GAME) ||
                                     it.flags and android.content.pm.ApplicationInfo.FLAG_IS_GAME != 0
                             }
+                            // v3.29 auto-detect: games, gamepad-enabled clones and
+                            // the auto-pad preference get the overlay at open time.
                             // Respects a status line that was switched off by hand.
-                            if (isGame && overlayAccessGranted() && sp.getBoolean("stats", true)) {
+                            // v3.31: main status = status overlay. Auto-detect at
+                            // open: games always; gamepad clones / pad_auto /
+                            // status_auto (every clone) when switched on.
+                            // In-game overlay itself installs in attach() for
+                            // every clone (unless status_off / safe mode).
+                            // v3.33: remember launched app so every overlay shows ITS name.
+                            try { App.write(File(App.dir, "last_launched.txt"), "${a.pkg}|${label(a)}") } catch (_: Throwable) {}
+                            // v3.41: gamepad removed — only the status overlay
+                            // auto-shows (games always; status_auto for every clone).
+                            val autoPad = isGame || sp.getBoolean("status_auto", false)
+                            if (autoPad && overlayAccessGranted() && sp.getBoolean("stats", true)) {
                                 val i = Intent(this, Bubble::class.java).putExtra("game", true)
+                                    .putExtra("pkg", a.pkg).putExtra("appname", label(a))
                                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
                             }
                             Handler(Looper.getMainLooper()).postDelayed({
                                 if (token == launchToken && cloneLaunchPending && !cloneLaunchPaused &&
-                                    !isFinishing && !isDestroyed && hasWindowFocus()) {
-                                    fail("App did not open", "$name did not open. Check Menu → Crash log.")
+                                    !isFinishing && !isDestroyed) {
+                                    // v3.26: hasWindowFocus() lied whenever the clone
+                                    // opened in its own task (Falcon OS lost focus but
+                                    // the app was running fine). Check the clone's
+                                    // process instead — off the UI thread.
+                                    val pkgToCheck = a.pkg
+                                    Thread {
+                                        val running = try {
+                                            AppTools.processes().any { it.name == pkgToCheck || it.name.startsWith("$pkgToCheck:") }
+                                        } catch (_: Throwable) { false }
+                                        runOnUiThread {
+                                            if (!running && token == launchToken && cloneLaunchPending &&
+                                                !cloneLaunchPaused && !isFinishing && !isDestroyed && hasWindowFocus()) {
+                                                fail("App did not open", "$name did not open. Check Menu → Crash log. If it keeps crashing, long-press the app → Safe mode ON, then Open again.")
+                                            } else if (running) {
+                                                cloneLaunchPending = false
+                                                cloneLaunchPaused = false
+                                            }
+                                        }
+                                    }.start()
                                 }
                             }, 12_000)
                         } catch (t: Throwable) {
@@ -602,6 +755,57 @@ open class Main : Activity() {
     }
 
     // ---------- long press ----------
+    // v3.41: per-clone custom DPI (display size for this app only).
+    // Stored per clone key; applied in launch() before the clone starts by
+    // scaling its Configuration densityDpi (host display is untouched).
+    // 0 = default (phone DPI). Honest limit: applies on next open.
+    private fun dpiOf(a: VApp): Int = sp.getInt("dpi_${a.key}", 0)
+
+    private fun dpiLabel(a: VApp): String {
+        val cur = dpiOf(a)
+        return if (cur <= 0) "Display size / DPI: Default (${resources.displayMetrics.densityDpi})"
+        else "Display size / DPI: $cur dpi"
+    }
+
+    private fun dpiPicker(a: VApp) {
+        val name = label(a)
+        val phone = resources.displayMetrics.densityDpi
+        val presets = intArrayOf(0, 120, 160, 200, 240, 280, 320, 360, 400, 440, 480, 520, 560, 600)
+        val labels = Array(presets.size + 2) { i ->
+            when {
+                i < presets.size -> if (presets[i] <= 0) "Default — phone DPI ($phone)" else "${presets[i]} dpi" + if (presets[i] == dpiOf(a)) "  ✓ current" else ""
+                i == presets.size -> "Custom DPI… (type a number 120-640)"
+                else -> "Reset to default"
+            }
+        }
+        pick("Display size / DPI — $name", labels) { w ->
+            when {
+                w < presets.size -> {
+                    sp.edit().putInt("dpi_${a.key}", presets[w]).apply()
+                    FalconTheme.toast(this, if (presets[w] <= 0) "$name DPI = default (phone $phone)" else "$name DPI set to ${presets[w]} — applies on next open", true)
+                }
+                w == presets.size -> {
+                    val e = EditText(this).apply {
+                        hint = "DPI 120-640 (phone: $phone)"
+                        inputType = android.text.InputType.TYPE_CLASS_NUMBER
+                        setText(if (dpiOf(a) > 0) dpiOf(a).toString() else "")
+                    }
+                    FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("Custom DPI — $name").setView(e)
+                        .setPositiveButton("Set DPI") { _, _ ->
+                            val v = (e.text.toString().toIntOrNull() ?: 0).coerceIn(120, 640)
+                            sp.edit().putInt("dpi_${a.key}", v).apply()
+                            FalconTheme.toast(this, "$name DPI set to $v — applies on next open", true)
+                        }
+                        .setNegativeButton("Cancel", null).show())
+                }
+                else -> {
+                    sp.edit().putInt("dpi_${a.key}", 0).apply()
+                    FalconTheme.toast(this, "$name DPI reset to default", true)
+                }
+            }
+        }
+    }
+
     private fun appMenu(a: VApp) {
         val name = label(a)
         val netBlocked = sp.getBoolean("netblock_${a.key}", false)
@@ -616,7 +820,8 @@ open class Main : Activity() {
             "Root access (OS only): " + if (rootOn) "ON" else "OFF",
             "Developer options: " + if (devOn) "ON" else "OFF",
             "Engine / launch mode",
-            "Game controls: " + if (GameTools.enabled(a.pkg)) "ON" else "OFF",
+            dpiLabel(a),
+            "Safe mode (status overlay OFF): " + if (sp.getBoolean("safe_${a.key}", false)) "ON" else "OFF",
             "App hide / show: " + if (hidden) "HIDDEN" else "VISIBLE",
             "Add home screen shortcut",
             "Rename",
@@ -625,7 +830,8 @@ open class Main : Activity() {
             "Force stop",
             "Clear data",
             "Clear cache",
-            "Remove",
+            "App Remove (keep saved files for re-clone)",
+            "App + Data Remove (delete app + its files)",
             if (GameTools.cfg(a.pkg, "nowebfix").exists()) "Web page fix: OFF" else "Web page fix: ON",
             if (sp.getBoolean("pin_${a.key}", false)) "Unpin from top" else "Pin to top",
             "Compatibility check",
@@ -639,89 +845,93 @@ open class Main : Activity() {
                     2 -> permissionsManager(a)
                     3 -> {
                         sp.edit().putBoolean("netblock_${a.key}", !netBlocked).apply()
-                        Toast.makeText(this, if (!netBlocked) "Internet blocked for $name" else "Internet allowed for $name", Toast.LENGTH_SHORT).show()
+                        FalconTheme.toast(this, if (!netBlocked) "Internet blocked for $name" else "Internet allowed for $name")
                     }
                     4 -> {
                         sp.edit().putBoolean("root_${a.key}", !rootOn).apply()
-                        Toast.makeText(this, if (!rootOn) "Root access flagged ON (Falcon OS only)" else "Root access OFF", Toast.LENGTH_SHORT).show()
+                        val det = Modules.osAccessState(this)
+                        FalconTheme.toast(this, if (!rootOn) "Root flag ON (OS only — $det). Clones cannot gain root; this only marks the clone for OS-level tools." else "Root flag OFF", true)
                     }
                     5 -> {
                         sp.edit().putBoolean("devopts_${a.key}", !devOn).apply()
-                        Toast.makeText(this, if (!devOn) "Developer options ON for clone" else "Developer options OFF", Toast.LENGTH_SHORT).show()
+                        val det = Modules.osAccessState(this)
+                        FalconTheme.toast(this, if (!devOn) "Developer options flag ON for clone (OS only — $det)" else "Developer options OFF", true)
                     }
                     6 -> chooseMode(listOf(a))
-                    7 -> {
-                        if (GameTools.enabled(a.pkg)) GameTools.cfg(a.pkg, "on").delete()
-                        else App.write(GameTools.cfg(a.pkg, "on"), "1")
-                        BlackBoxCore.get().stopPackage(a.pkg, a.userId)
-                        try {
-                            val i = Intent(this, Bubble::class.java).putExtra("game", true)
-                            if (Build.VERSION.SDK_INT >= 26) startForegroundService(i) else startService(i)
-                        } catch (t: Throwable) {
-                            App.logThrowable("Start bubble for game controls", t)
-                        }
-                        Toast.makeText(this, "Game controls updated — use floating 🎮 icon", Toast.LENGTH_LONG).show()
-                    }
+                    7 -> dpiPicker(a)
                     8 -> {
+                        // v3.26 Safe mode: disable every overlay for a crashing clone.
+                        val nowSafe = !sp.getBoolean("safe_${a.key}", false)
+                        sp.edit().putBoolean("safe_${a.key}", nowSafe).apply()
+                        if (nowSafe) {
+                            try { App.write(GameTools.cfg(a.pkg, "status_off"), "1") } catch (_: Throwable) {}
+                            try { BlackBoxCore.get().stopPackage(a.pkg, a.userId) } catch (_: Throwable) {}
+                            try { Notify.cancelForPackage(this, a.pkg) } catch (_: Throwable) {}
+                            FalconTheme.toast(this, "Safe mode ON for $name — status overlay disabled. Tap Open to test the clone clean.", true)
+                        } else {
+                            try { GameTools.cfg(a.pkg, "status_off").delete() } catch (_: Throwable) {}
+                            FalconTheme.toast(this, "Safe mode OFF for $name — status overlay back to default. Open the app to see it.", true)
+                        }
+                    }
+                    9 -> {
                         // App hide / show (password-protected list uses hide_ flags)
                         val nowHidden = !sp.getBoolean("hide_${a.key}", false)
                         if (nowHidden && Lock.isOn(this)) {
                             Lock.gate(this) {
                                 sp.edit().putBoolean("hide_${a.key}", true).apply()
-                                Toast.makeText(this, "$name hidden", Toast.LENGTH_SHORT).show()
+                                FalconTheme.toast(this, "$name hidden")
                                 home()
                             }
                         } else {
                             sp.edit().putBoolean("hide_${a.key}", nowHidden).apply()
-                            Toast.makeText(this, if (nowHidden) "$name hidden" else "$name visible", Toast.LENGTH_SHORT).show()
+                            FalconTheme.toast(this, if (nowHidden) "$name hidden" else "$name visible")
                             home()
                         }
                     }
-                    9 -> shortcut(a)
-                    10 -> rename(a)
-                    11 -> {
+                    10 -> shortcut(a)
+                    11 -> rename(a)
+                    12 -> {
                         iconTarget = a.key
                         startActivityForResult(
                             Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), 4
                         )
                     }
-                    12 -> {
+                    13 -> {
                         sp.edit().remove("name_${a.key}").apply()
                         iconFile(a.key).delete()
                         home()
                     }
-                    13 -> BlackBoxCore.get().stopPackage(a.pkg, a.userId)
-                    14 -> confirm("Clear all data of $name?") {
+                    14 -> {
+                        BlackBoxCore.get().stopPackage(a.pkg, a.userId)
+                        try { Notify.cancelForPackage(this, a.pkg) } catch (_: Throwable) {}
+                        FalconTheme.toast(this, "$name stopped — its notifications were removed", true)
+                    }
+                    15 -> confirm("Clear all data of $name?") {
                         BlackBoxCore.get().clearPackage(a.pkg, a.userId)
                         home()
                     }
-                    15 -> Thread {
+                    16 -> Thread {
                         AppTools.clearCache(a)
-                        runOnUiThread { Toast.makeText(this, "Cache cleared", Toast.LENGTH_SHORT).show() }
+                        runOnUiThread { FalconTheme.toast(this, "Cache cleared") }
                     }.start()
-                    16 -> confirm("Remove $name from Falcon OS?") {
-                        BlackBoxCore.get().uninstallPackageAsUser(a.pkg, a.userId)
-                        sp.edit().remove("name_${a.key}").remove("folder_${a.key}")
-                            .remove("netblock_${a.key}").remove("root_${a.key}").remove("devopts_${a.key}")
-                            .remove("hide_${a.key}").apply()
-                        iconFile(a.key).delete()
-                        home()
-                    }
-                    17 -> {
+                    17 -> removeClone(a, name, keepFiles = true)
+                    18 -> removeClone(a, name, keepFiles = false)
+                    19 -> {
                         val off = GameTools.cfg(a.pkg, "nowebfix")
                         if (off.exists()) off.delete() else App.write(off, "1")
                         BlackBoxCore.get().stopPackage(a.pkg, a.userId)
+                        try { Notify.cancelForPackage(this, a.pkg) } catch (_: Throwable) {}
                     }
-                    18 -> {
+                    20 -> {
                         sp.edit().putBoolean("pin_${a.key}", !sp.getBoolean("pin_${a.key}", false)).apply()
                         cache = cache.sortedByDescending { sp.getBoolean("pin_${it.first.key}", false) }
                         home()
                     }
-                    19 -> Thread {
+                    21 -> Thread {
                         val r = Compat.report(this, a)
                         runOnUiThread { if (!isFinishing) msg(name, r) }
                     }.start()
-                    20 -> moveToFolder(a)
+                    22 -> moveToFolder(a)
                 }
             } catch (t: Throwable) {
                 App.logThrowable("App menu failed: ${a.pkg}", t)
@@ -850,10 +1060,10 @@ open class Main : Activity() {
             setPadding(dp(16), dp(16), dp(16), dp(16))
             addView(appHeader(a))
             addView(stats)
-            addView(button("disk", "Clear cache") {
+            addView(button("cache", "Clear cache") {
                 Thread { AppTools.clearCache(a); measure() }.start()
             })
-            addView(button("off", "Clear data") {
+            addView(button("data", "Clear data") {
                 confirm("Clear all data of ${label(a)}?") {
                     BlackBoxCore.get().clearPackage(a.pkg, a.userId)
                     measure()
@@ -902,30 +1112,38 @@ open class Main : Activity() {
     // ---------- install from GEO-Space/Apps ----------
     private fun geoApps() {
         Store.prepare(this)
-        val files = listOf("Apps/APK", "Apps/APKS", "Apps/XAPK", "Downloads")
+        val files = listOf("Apps/APK", "Apps/APKS", "Apps/XAPK", "Apps/APKM", "Apps/IPA", "Apps/EXE", "Apps/ISO", "Downloads", "Downloads/Imported")
             .flatMap { Store.dir(this, it).listFiles()?.toList() ?: emptyList() }
-            .filter { it.isFile && it.extension.lowercase() in setOf("apk", "apks", "xapk", "apkm") }
+            .filter { it.isFile && it.extension.lowercase() in setOf("apk", "apks", "xapk", "apkm", "exe", "iso", "ipa") }
             .sortedBy { it.name.lowercase() }
         if (files.isEmpty()) return msg(
             "GEO-Space/Apps",
-            "No files found. Put them in:\n${Store.root(this).path}/Apps/APK, APKS or XAPK"
+            "No files found. Put them in:\n${Store.root(this).path}/Apps/APK, APKS, XAPK, APKM, IPA, EXE or ISO"
         )
         pick("Falcon OS installer", Array(files.size) { "${files[it].name}  (${files[it].length() / 1048576} MB)" }) { i ->
             val f = files[i]
-            confirm("Install ${f.name} inside Falcon OS?\nIt is not installed on your phone.") {
-                work(f.name) { Importer.install(this, Uri.fromFile(f), 0, limit() - AppTools.totalUsed(this)) }
+            when (f.extension.lowercase()) {
+                "exe", "iso", "ipa" -> Thread {
+                    try { Modules.openFile(this, Uri.fromFile(f), f.name) } catch (t: Throwable) {
+                        App.logThrowable("geoApps addon open ${f.name}", t)
+                        runOnUiThread { FalconTheme.toast(this, "✗ ${f.name}: ${t.message ?: "could not open"}", true) }
+                    }
+                }.start()
+                else -> confirm("Install ${f.name} inside Falcon OS?\nIt is not installed on your phone.") {
+                    work(f.name) { Importer.install(this, Uri.fromFile(f), 0, limit() - AppTools.totalUsed(this)) }
+                }
             }
         }
     }
 
     private fun rename(a: VApp) {
         val e = EditText(this).apply { setText(label(a)) }
-        AlertDialog.Builder(this).setTitle("Rename").setView(e)
+        FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("Rename").setView(e)
             .setPositiveButton("Save") { _, _ ->
                 val n = e.text.toString().trim()
                 if (n.isNotEmpty()) sp.edit().putString("name_${a.key}", n).apply()
                 home()
-            }.setNegativeButton("Cancel", null).show()
+            }.setNegativeButton("Cancel", null).show())
     }
 
     private fun shortcut(a: VApp) {
@@ -949,7 +1167,7 @@ open class Main : Activity() {
 
     // ---------- add / import ----------
     private fun add() {
-        pick("Add app", arrayOf("Clone installed apps", "Import APK / APKS / XAPK files", "Install from GEO-Space/Apps", "ⓘ  Folder info & setup guide")) { w ->
+        pick("Add app", arrayOf("Clone installed apps", "Import .apk / .apks / .xapk / .apkm / .exe / .iso / .ipa", "Install / open from GEO-Space/Apps", "ⓘ  Folder info & setup guide")) { w ->
             when (w) {
                 0 -> installed()
                 1 -> chooseFiles()
@@ -961,7 +1179,12 @@ open class Main : Activity() {
 
     private fun chooseFiles() {
         startActivityForResult(
-            Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+            Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/octet-stream").addCategory(Intent.CATEGORY_OPENABLE)
+                .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf(
+                    "application/vnd.android.package-archive", "application/zip",
+                    "application/x-msdownload", "application/x-iso9660-image",
+                    "application/octet-stream", "*/*"
+                ))
                 .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), 2
         )
     }
@@ -979,7 +1202,17 @@ open class Main : Activity() {
                         var need = File(app.info.sourceDir).length()
                         app.info.splitSourceDirs?.forEach { need += File(it).length() }
                         if (AppTools.totalUsed(this) + need > limit()) throw java.io.IOException("Storage limit reached")
-                        BlackBoxCore.get().installPackageAsUser(app.info.packageName, space)
+                        val r = BlackBoxCore.get().installPackageAsUser(app.info.packageName, space)
+                        if (r.success) {
+                            // v3.34: re-clone links previously saved files/data.
+                            try { Store.restorePreservedFiles(this, app.info.packageName, space) } catch (_: Throwable) {}
+                            try {
+                                runOnUiThread {
+                                    FalconTheme.toast(this, "✓ ${app.label} cloned to Falcon OS", true)
+                                }
+                            } catch (_: Throwable) {}
+                        }
+                        r
                     }
                     app.label to job
                 })
@@ -990,8 +1223,8 @@ open class Main : Activity() {
     /** The one bundled engine; its launch modes are chosen here. */
     private fun engines() {
         val state = if (App.engineReady) "ready" else "not ready"
-        AlertDialog.Builder(this)
-            .setTitle("NewBlackbox engine: $state")
+        val engineDialog = AlertDialog.Builder(this)
+            .setTitle("Falcon OS engine: $state")
             .setItems(arrayOf("Launch mode for one app", "Launch mode for all apps", "Engine health check")) { _, w ->
                 val apps = AppTools.list()
                 when {
@@ -1004,14 +1237,14 @@ open class Main : Activity() {
                 }
             }
             .setNegativeButton("Close", null)
-            .show()
+        FalconTheme.styleDialog(engineDialog.show())
     }
 
     private fun chooseMode(apps: List<VApp>) = pick("Launch mode", Engines.MODES) { m ->
         val edit = sp.edit()
         apps.forEach { edit.putInt("mode_${it.key}", m) }
         edit.apply()
-        Toast.makeText(this, Engines.MODES[m], Toast.LENGTH_SHORT).show()
+        FalconTheme.toast(this, Engines.MODES[m])
     }
 
 
@@ -1021,7 +1254,7 @@ open class Main : Activity() {
     private fun batch(title: String, jobs: List<Pair<String, () -> InstallResult>>) {
         if (!App.engineReady) return msg("Virtual engine unavailable", App.engineError ?: "Check the Crash log.")
         if (jobs.isEmpty()) return
-        val progress = AlertDialog.Builder(this).setTitle(title).setMessage("Working…").setCancelable(false).show()
+        val progress = AlertDialog.Builder(this).setTitle(title).setMessage("Working…").setCancelable(false).show().also { FalconTheme.styleDialog(it) }
         Thread {
             val report = StringBuilder()
             jobs.forEachIndexed { n, (name, job) ->
@@ -1042,8 +1275,8 @@ open class Main : Activity() {
                 home()
                 val ok = report.lines().count { it.startsWith("✅") }
                 val fail = report.lines().count { it.startsWith("❌") }
-                if (ok > 0) Toast.makeText(this, "✓ $ok installed to Falcon OS", Toast.LENGTH_LONG).show()
-                if (fail > 0 && ok == 0) Toast.makeText(this, "✗ Install failed", Toast.LENGTH_LONG).show()
+                if (ok > 0) FalconTheme.toast(this, "✓ $ok installed to Falcon OS", true)
+                if (fail > 0 && ok == 0) FalconTheme.toast(this, "✗ Install failed", true)
                 msg(title, report.toString())
             }
         }.start()
@@ -1052,13 +1285,37 @@ open class Main : Activity() {
     private fun importFiles(uris: List<Uri>) {
         chooseSpace { space ->
             val names = uris.mapIndexed { n, u -> fileName(u, n) }
-            if (uris.size > 1 && names.all { it.endsWith(".apk", true) } && names.any { Importer.isSplitName(it) }) {
-                work("Split APK set") { Importer.installSet(this, uris.zip(names), space, limit() - AppTools.totalUsed(this)) }
+            // v3.26: route by type — EXE/ISO/IPA go to their add-on engines,
+            // APK-family goes to the Falcon OS importer. Nothing is silently dropped.
+            val routed = uris.zip(names).partition { (_, n) ->
+                val e = n.substringAfterLast('.', "").lowercase()
+                e in setOf("apk", "apks", "xapk", "apkm")
+            }
+            val nonApk = routed.second
+            for ((u, n) in nonApk) {
+                val ext = n.substringAfterLast('.', "").lowercase()
+                when (ext) {
+                    "exe", "iso", "ipa" -> Thread {
+                        try { Modules.openFile(this, u, n) } catch (t: Throwable) {
+                            App.logThrowable("Open addon file $n", t)
+                            runOnUiThread { FalconTheme.toast(this, "✗ $n: ${t.message ?: "could not open"}", true) }
+                        }
+                    }.start()
+                    else -> FalconTheme.toast(this, "Unsupported file: $n (use .apk .apks .xapk .apkm .exe .iso .ipa)", true)
+                }
+            }
+            val apkUris = routed.first.map { it.first }
+            val apkNames = routed.first.map { it.second }
+            if (apkUris.isEmpty()) return@chooseSpace
+            val uris2 = apkUris
+            val names2 = apkNames
+            if (uris2.size > 1 && names2.all { it.endsWith(".apk", true) } && names2.any { Importer.isSplitName(it) }) {
+                work("Split APK set") { Importer.installSet(this, uris2.zip(names2), space, limit() - AppTools.totalUsed(this)) }
                 return@chooseSpace
             }
-            batch("Import", uris.mapIndexed { n, u ->
+            batch("Import", uris2.mapIndexed { n, u ->
                 val job: () -> InstallResult = { Importer.install(this, u, space, limit() - AppTools.totalUsed(this)) }
-                fileName(u, n) to job
+                names2[n] to job
             })
         }
     }
@@ -1101,7 +1358,16 @@ open class Main : Activity() {
                     val name = fileName(u, n++)
                     if (ShareBridge.importToShared(this, u, name) != null) n++
                 }
-                Toast.makeText(this, "Imported to Shared Folder", Toast.LENGTH_SHORT).show()
+                FalconTheme.toast(this, "Imported to Shared Folder")
+            }
+            8 -> {
+                // v3.41: user-picked add-on APK -> system installer (confirmed by user).
+                val uri = data.data ?: return
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: Throwable) {}
+                Modules.getAddon(this, "winlator", uri)
             }
             4 -> {
                 val key = iconTarget ?: return
@@ -1133,7 +1399,7 @@ open class Main : Activity() {
         }
         val id = resources.getIdentifier(icon, "drawable", packageName)
         if (id != 0) {
-            val d = getDrawable(id)!!
+            val d = getDrawable(id)!!.mutate()
             d.setBounds(0, 0, dp(22), dp(22))
             t.setCompoundDrawables(d, null, null, null)
             t.compoundDrawablePadding = dp(6)
@@ -1148,78 +1414,183 @@ open class Main : Activity() {
         return t
     }
 
+    // v3.38: every host dialog uses the modern Falcon glass style
+    // (FalconTheme.showModern) — same behaviour, modern look.
     private fun pick(title: String, items: Array<String>, onPick: (Int) -> Unit) {
-        AlertDialog.Builder(this).setTitle(title).setItems(items) { _, w -> onPick(w) }.show()
+        FalconTheme.showModern(this) { b ->
+            b.setTitle(title).setItems(items) { _, w -> onPick(w) }
+        }
     }
 
     private fun multi(title: String, items: Array<String>, onDone: (List<Int>) -> Unit) {
         val on = BooleanArray(items.size)
-        AlertDialog.Builder(this).setTitle(title)
-            .setMultiChoiceItems(items, on) { _, i, c -> on[i] = c }
-            .setPositiveButton("OK") { _, _ -> onDone(items.indices.filter { on[it] }) }
-            .setNegativeButton("Cancel", null).show()
+        FalconTheme.showModern(this) { b ->
+            b.setTitle(title)
+                .setMultiChoiceItems(items, on) { _, i, c -> on[i] = c }
+                .setPositiveButton("OK") { _, _ -> onDone(items.indices.filter { on[it] }) }
+                .setNegativeButton("Cancel", null)
+        }
     }
 
     private fun confirm(q: String, yes: () -> Unit) {
-        AlertDialog.Builder(this).setMessage(q).setPositiveButton("Yes") { _, _ -> yes() }
-            .setNegativeButton("Cancel", null).show()
+        FalconTheme.showModern(this) { b ->
+            b.setMessage(q).setPositiveButton("Yes") { _, _ -> yes() }
+                .setNegativeButton("Cancel", null)
+        }
     }
 
     private fun msg(t: String, m: String) {
-        AlertDialog.Builder(this).setTitle(t).setMessage(m).setPositiveButton("OK", null).show()
+        FalconTheme.showModern(this) { b ->
+            b.setTitle(t).setMessage(m).setPositiveButton("OK", null)
+        }
     }
 
     private fun go(action: String) {
         try {
             startActivity(Intent(action))
         } catch (_: Exception) {
-            Toast.makeText(this, "Not available on this device", Toast.LENGTH_SHORT).show()
+            FalconTheme.toast(this, "Not available on this device")
         }
+    }
+
+    // v3.40: modern settings row (icon image + setting name + setting info).
+    // Used by the Control Center list view and Controls settings list view.
+    private fun settingRow(iconName: String, title: String, info: String, click: () -> Unit): View {
+        val id = resources.getIdentifier(iconName, "drawable", packageName)
+        val ic = if (id != 0) getDrawable(id) else null
+        val tint = when (iconName) {
+            "bolt", "perf", "boot" -> 0xffffc107.toInt()
+            "kill", "crash", "record" -> 0xffff5252.toInt()
+            "lock", "applock", "privatevault", "perm" -> 0xffffd54f.toInt()
+            "disk", "storage", "foldergeo", "shared", "cache", "data" -> 0xff69f0ae.toInt()
+            "net", "debug", "intent", "export" -> 0xff40c4ff.toInt()
+            "sound", "notif", "overlay" -> 0xffb388ff.toInt()
+            "off", "minimize" -> 0xff90a4ae.toInt()
+            else -> 0xff00bfff.toInt()
+        }
+        return FalconTheme.settingRow(this, ic, title, info, tint, click).apply {
+            val lp = LinearLayout.LayoutParams(-1, -2).apply {
+                leftMargin = dp(2); rightMargin = dp(2); topMargin = dp(5); bottomMargin = dp(5)
+            }
+            layoutParams = lp
+        }
+    }
+
+    /** Short info line shown under each Control Center setting name. */
+    private fun menuInfo(iconName: String, title: String): String = when (iconName) {
+        "clone" -> "Clone phone apps into Falcon OS spaces"
+        "importfile" -> "Import APK / APKS / XAPK / APKM files"
+        "autoin" -> "Scan GEO-Space folders and auto-import"
+        "multi" -> "Run the same clone in several spaces"
+        "update" -> "Refresh clones from the phone copies"
+        "gamectrl" -> "Clone tools + status overlay defaults"
+        "task" -> "Running clones and device RAM"
+        "foldergeo" -> "GEO-Space folders and import counts"
+        "storage" -> "Falcon OS storage quota (${sp.getInt("quota", 1024)} MB)"
+        "style" -> "Home screen style and colours"
+        "sort" -> "Order of apps on the home page"
+        "bolt" -> "Power mode: fast / smooth / battery"
+        "perf" -> "Performance tuning for clones"
+        "intent" -> "Links between Falcon OS and phone apps"
+        "rotate" -> "Clone screen orientation"
+        "sound" -> "Clone sound controls"
+        "net" -> "Network speed-up for clones"
+        "notif" -> "Clone notifications without Play Services"
+        "display" -> "Open Android display settings"
+        "device" -> "Open Android device settings"
+        "bubble" -> "Floating menu button position"
+        "shot" -> "Screenshot of the running clone"
+        "record" -> "Record the running clone"
+        "perm" -> "Permissions Falcon OS needs"
+        "boot" -> "Start Falcon OS automatically at boot"
+        "engine" -> "Falcon OS engine state and launch modes"
+        "info" -> "Device and Falcon OS version info"
+        "crash" -> "Last engine log lines"
+        "export" -> "Share a diagnostics report"
+        "shared" -> "Files shared with cloned apps"
+        "privatevault" -> "Encrypted private storage (App lock)"
+        "hidden" -> "Hidden clones (behind App lock)"
+        "applock" -> "Lock Falcon OS with a PIN"
+        "kill" -> "Stop every running clone"
+        "cache" -> "Clear clone caches to free space"
+        "data" -> "Clear all clone data (all apps)"
+        "status" -> "Live Falcon OS status"
+        "overlay" -> "In-game status overlay lines and colours"
+        "addon" -> "Winlator / Vectras / Shizuku and imported files"
+        "debug" -> "Wireless debugging for Shizuku"
+        "minimize" -> "Send Falcon OS to the background"
+        else -> title
     }
 
     // ---------- Falcon menu: 4-column cards + close ----------
     private fun menuItems(): List<Triple<String, String, () -> Unit>> = listOf(
-            Triple("apps", "Clone apps", { installed() }),
-            Triple("file", "Import files", { chooseFiles() }),
-            Triple("file", "Auto import GEO-Space", { AutoImport.scan(this); Toast.makeText(this, "Scanning GEO-Space folders…", Toast.LENGTH_SHORT).show() }),
-            Triple("apps", "Multi run", { multiRun() }),
-            Triple("apps", "Update clones", { updateClones() }),
-            Triple("chip", "Task manager", { taskManager() }),
+            Triple("clone", "Clone apps", { installed() }),
+            Triple("importfile", "Import files", { chooseFiles() }),
+            Triple("autoin", "Auto import GEO-Space", { AutoImport.scan(this); FalconTheme.toast(this, "Scanning GEO-Space folders…") }),
+            Triple("multi", "Multi run", { multiRun() }),
+            Triple("update", "Update clones", { updateClones() }),
+            // v3.35: host Controls settings (clone update/remove + gamepad defaults).
+            Triple("gamectrl", "Controls settings", { controlsSettings() }),
+            Triple("task", "Task manager", { taskManager() }),
             // Google Play removed fully — installs use engine / APK import only
-            Triple("disk", "GEO folder", { folder() }),
-            Triple("disk", "Storage", { storage() }),
+            Triple("foldergeo", "GEO folder", { folder() }),
+            Triple("storage", "Storage", { storage() }),
             Triple("style", "OS style", { styles() }),
-            Triple("apps", "Sort apps", { sortApps() }),
+            Triple("sort", "Sort apps", { sortApps() }),
             Triple("bolt", "Power mode", { mode() }),
+            Triple("perf", "Performance", { performance() }),
+            Triple("intent", "Intents", { intentsScreen() }),
             Triple("rotate", "Rotate", { orientation() }),
             Triple("sound", "Sound", { sound() }),
             Triple("net", "Network", { network() }),
-            Triple("style", "Display", { go(Settings.ACTION_DISPLAY_SETTINGS) }),
-            Triple("gear", "Device settings", { go(Settings.ACTION_SETTINGS) }),
+            Triple("notif", "Notifications", { notificationsSettings() }),
+            Triple("display", "Display", { go(Settings.ACTION_DISPLAY_SETTINGS) }),
+            Triple("device", "Device settings", { go(Settings.ACTION_SETTINGS) }),
             Triple("bubble", "Float button", { floating() }),
             Triple("shot", "Screenshot", { shot() }),
-            Triple("file", "Record", { record() }),
-            Triple("gear", "Permissions", { accessSummary() }),
-            Triple("bolt", "Boot start", { toggleBootAutoStart() }),
-            Triple("chip", "Engine", { engines() }),
-            Triple("chip", "Device info", { deviceInfo() }),
-            Triple("log", "Crash log", { msg("Last 30 lines", App.read(File(App.dir, "log.txt"))) }),
-            Triple("file", "Export report", { shareDiagnostics() }),
-            Triple("disk", "Shared Folder", { openSharedFolder() }),
-            Triple("disk", "Private Storage", { openPrivateStorage() }),
-            Triple("apps", "Hidden apps", { showHiddenApps() }),
-            Triple("gear", "App lock", { Lock.setup(this) }),
-            Triple("off", "Kill all apps", { killAllApps() }),
-            Triple("disk", "Clear all cache", { clearAllCache() }),
-            Triple("off", "Clear all data", { clearAllData() }),
-            Triple("chip", "Status", { showStatus() }),
-            Triple("chip", "Status overlay settings", { statusOverlaySettings() }),
-            Triple("gear", "Add-on modules", { modulesMenu() }),
-            Triple("gear", "Wireless debug / Shizuku", { Modules.wirelessDebug(this) }),
-            Triple("off", "Minimize", { if (isPanel) finish() else moveTaskToBack(true); Unit })
+            Triple("record", "Record", { record() }),
+            Triple("perm", "Permissions", { accessSummary() }),
+            Triple("boot", "Boot start", { toggleBootAutoStart() }),
+            Triple("engine", "Engine", { engines() }),
+            Triple("info", "Device info", { deviceInfo() }),
+            Triple("crash", "Crash log", { msg("Last 30 lines", App.read(File(App.dir, "log.txt"))) }),
+            Triple("export", "Export report", { shareDiagnostics() }),
+            Triple("shared", "Shared Folder", { openSharedFolder() }),
+            Triple("privatevault", "Private Storage", { openPrivateStorage() }),
+            Triple("hidden", "Hidden apps", { showHiddenApps() }),
+            Triple("applock", "App lock", { Lock.setup(this) }),
+            Triple("kill", "Kill all apps", { killAllApps() }),
+            Triple("cache", "Clear all cache", { clearAllCache() }),
+            Triple("data", "Clear all data", { clearAllData() }),
+            Triple("status", "Status", { showStatus() }),
+            Triple("overlay", "Status overlay settings", { statusOverlaySettings() }),
+            Triple("addon", "Add-on modules", { modulesMenu() }),
+            Triple("debug", "Wireless debug / Shizuku", { Modules.wirelessDebug(this) }),
+            Triple("minimize", "Minimize", { if (isPanel) finish() else moveTaskToBack(true); Unit })
         )
 
+    // v3.30: per-card accent tint for the Falcon Controls Center.
+    // Colored SVG-style icons (royal/neon blue family + status colors).
+    private fun accentIcon(name: String, d: Drawable): Drawable {
+        val m = d.mutate()
+        val tint = when (name) {
+            "bolt", "perf", "boot" -> 0xffffc107.toInt()
+            "kill", "crash", "record" -> 0xffff5252.toInt()
+            "lock", "applock", "privatevault", "perm" -> 0xffffd54f.toInt()
+            "disk", "storage", "foldergeo", "shared", "cache", "data" -> 0xff69f0ae.toInt()
+            "net", "debug", "intent", "export" -> 0xff40c4ff.toInt()
+            "sound", "notif", "overlay" -> 0xffb388ff.toInt()
+            "off", "minimize" -> 0xff90a4ae.toInt()
+            else -> 0xff00bfff.toInt()
+        }
+        try { m.setTint(tint) } catch (_: Throwable) {}
+        return m
+    }
+
     private fun menu() {
+        // v3.40: Control Center is now a modern LIST view — each setting is a
+        // card row with icon image + setting name + setting info. (Was a
+        // 4-column card grid.) Same items, same actions, same order.
         val d = Dialog(this, android.R.style.Theme_Material_NoActionBar)
         val items = menuItems()
         val box = column()
@@ -1231,16 +1602,96 @@ open class Main : Activity() {
             setOnClickListener { d.dismiss() }
         }, dp(44), dp(44))
         box.addView(header)
-        box.addView(grid(items.map { (i, s, f) ->
-            val id = resources.getIdentifier(i, "drawable", packageName)
-            card(s, getDrawable(if (id != 0) id else R.drawable.apps)!!, 30) { d.dismiss(); f() }
-        }))
+        box.addView(text("Settings", 13f, NEON).apply { gravity = Gravity.START })
+        for ((i, s, f) in items) {
+            box.addView(settingRow(i, s, menuInfo(i, s)) { d.dismiss(); f() })
+        }
         d.setContentView(ScrollView(this).apply {
             setBackgroundColor(BG)
             addView(box)
         })
+        try { d.window?.setBackgroundDrawable(FalconTheme.dialogBg()) } catch (_: Throwable) {}
         d.window?.decorView?.systemUiVisibility = 5894
         d.show()
+    }
+
+    // v3.35 host Controls settings: clone update/remove + gamepad defaults.
+    // (In-game per-game pad editing stays in the 🎮 menu -> Gamepad settings.)
+    // v3.35 fix: this MUST be class-level — nested inside updateClones() it
+    // was unreachable, so the Controls settings card did nothing.
+    private fun controlsSettings() {
+            // v3.40: Controls settings is now a modern LIST view — each row is
+            // icon image + setting name + setting info (same actions as before).
+            // v3.38 note: the "updates cloned" options stay removed from here.
+            // v3.41: gamepad fully removed — Controls settings now holds the
+            // status-overlay auto toggle + clone tools only.
+            val rows = listOf(
+                Triple("status", "Auto status overlay",
+                    "Every clone open: " + if (sp.getBoolean("status_auto", false)) "ON" else "OFF (games always auto)") to { toggleStatusAuto() },
+                Triple("kill", "Remove a clone…",
+                    "Choose: app only (files saved) / app + files (deleted)") to { removeClonePicker() },
+                Triple("cache", "Clear preserved removed files",
+                    "Delete Hides/Removed archives of removed clones") to { clearPreservedFiles() },
+                Triple("foldergeo", "GEO-Space download folder",
+                    "Where cloned-app downloads are saved") to { showDownloadFolder() }
+            )
+            val d = Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar)
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                background = FalconTheme.dialogBg()
+            }
+            val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            header.addView(text("Controls settings", 18f, -1), LinearLayout.LayoutParams(0, -2, 1f))
+            header.addView(text("✕", 24f, -1).apply {
+                background = glass()
+                contentDescription = "Close"
+                setOnClickListener { d.dismiss() }
+            }, dp(44), dp(44))
+            box.addView(header)
+            box.addView(text("Status overlay + clone tools", 13f, NEON).apply { gravity = Gravity.START })
+            for ((row, act) in rows) {
+                val (icon, name, info) = row
+                box.addView(settingRow(icon, name, info) { d.dismiss(); act() })
+            }
+            d.setContentView(ScrollView(this).apply {
+                background = FalconTheme.dialogBg()
+                addView(box)
+            })
+            try { d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0)) } catch (_: Throwable) {}
+            d.show()
+        }
+
+    private fun toggleStatusAuto() {
+        val now = !sp.getBoolean("status_auto", false)
+        sp.edit().putBoolean("status_auto", now).apply()
+        FalconTheme.toast(this, if (now) "Auto status overlay ON for every clone open" else "Auto status overlay OFF (games still auto)", true)
+    }
+
+    private fun removeClonePicker() {
+        val clones = AppTools.list()
+        if (clones.isEmpty()) { FalconTheme.toast(this, "No clones yet"); return }
+        pick("Remove which clone?", Array(clones.size) { "${label(clones[it])} • Space ${clones[it].userId + 1}" }) { i ->
+            removeCloneDialog(clones[i], label(clones[i]))
+        }
+    }
+
+    private fun clearPreservedFiles() {
+        confirm("Delete the preserved files of removed clones (GEO-Space/Hides/Removed)? Re-cloning those apps later will start fresh without the old data.") {
+            var n = 0
+            try {
+                Store.removedArchive(this).listFiles()?.forEach {
+                    try { if (it.deleteRecursively()) n++ } catch (_: Throwable) {}
+                }
+            } catch (_: Throwable) {}
+            FalconTheme.toast(this, if (n > 0) "Cleared $n preserved item(s) ✓" else "Nothing preserved to clear", true)
+        }
+    }
+
+    private fun showDownloadFolder() {
+        val d = Store.downloadDir(this)
+        val n = try { d.listFiles()?.size ?: 0 } catch (_: Throwable) { 0 }
+        msg("GEO-Space/Download", "${d.path}\n\n$n item(s). Downloads made inside cloned apps are saved in this folder.")
     }
 
     private fun updateClones() {
@@ -1252,10 +1703,115 @@ open class Main : Activity() {
                 else batch("Update clones", old.map { a ->
                     val job: () -> InstallResult = {
                         BlackBoxCore.get().stopPackage(a.pkg, a.userId)
-                        BlackBoxCore.get().installPackageAsUser(a.pkg, a.userId)
+                        val r = BlackBoxCore.get().installPackageAsUser(a.pkg, a.userId)
+                        if (r.success) {
+                            // v3.34: automatic updated toast + notification.
+                            try {
+                                runOnUiThread {
+                                    FalconTheme.toast(this, "✓ Updated: ${label(a)}", true)
+                                }
+                                Notify.show(this, "Clone updated", "${label(a)} (${a.pkg}) is now up to date")
+                            } catch (_: Throwable) {}
+                        }
+                        r
                     }
                     "${label(a)} (Space ${a.userId + 1})" to job
                 })
+            }
+        }.start()
+    }
+
+
+    /**
+     * v3.38: the actual remove action behind BOTH remove entries.
+     * keepFiles=true  -> "App Remove": archive GEO-Space files first
+     *                    (Hides/Removed/), then uninstall the clone.
+     * keepFiles=false -> "App + Data Remove": uninstall, then delete the
+     *                    clone's GEO-Space data/obb/media files + archive.
+     * Runs off the UI thread; always shows a result toast + refreshes home.
+     */
+    private fun removeClone(a: VApp, name: String, keepFiles: Boolean) {
+        Thread {
+            try { BlackBoxCore.get().stopPackage(a.pkg, a.userId) } catch (_: Throwable) {}
+            try { Notify.cancelForPackage(this, a.pkg) } catch (_: Throwable) {}
+            var archPath: String? = null
+            if (keepFiles) {
+                // Archive FIRST while the folders definitely exist.
+                archPath = try { Store.archiveCloneFiles(this, a.pkg)?.path } catch (_: Throwable) { null }
+            }
+            var resultMsg = ""
+            try {
+                BlackBoxCore.get().uninstallPackageAsUser(a.pkg, a.userId)
+            } catch (t: Throwable) {
+                resultMsg = t.message ?: t.javaClass.simpleName
+            }
+            if (!keepFiles) {
+                try { Store.deleteCloneFiles(this, a.pkg) } catch (_: Throwable) {}
+            }
+            sp.edit().remove("name_${a.key}").remove("folder_${a.key}")
+                .remove("netblock_${a.key}").remove("root_${a.key}").remove("devopts_${a.key}")
+                .remove("hide_${a.key}").remove("safe_${a.key}")
+                .remove("pin_${a.key}").apply()
+            try { iconFile(a.key).delete() } catch (_: Throwable) {}
+            try { AppTools.invalidateList() } catch (_: Throwable) {}
+            val msgText = when {
+                resultMsg.isNotBlank() -> "Remove $name: $resultMsg"
+                keepFiles && archPath != null -> "✓ App Removed: $name — files saved for re-clone:\n$archPath"
+                keepFiles -> "✓ App Removed: $name (no saved files found)"
+                else -> "✓ App + Data Removed: $name and its Android files deleted"
+            }
+            runOnUiThread {
+                FalconTheme.toast(this, msgText, true)
+                if (!isFinishing && !isDestroyed) home()
+            }
+        }.start()
+    }
+
+    /**
+     * v3.37 remove dialog — THE 2 options, shown from EVERY remove path
+     * (long-press app menu, Controls settings, Hidden apps):
+     *   1) Remove app only — GEO-Space files (Android/data, Android/obb,
+     *      Android/media/<pkg>) are SAVED to Hides/Removed/<pkg>_<time>/
+     *      and restored automatically when the same app is cloned again.
+     *   2) Remove app + files — app AND its files in the GEO-Space
+     *      Android folders (plus any saved archive) are DELETED.
+     * v3.37 fix: files are archived BEFORE uninstall (old code uninstalled
+     * first, so the engine could delete external files before saving),
+     * and the result toast always states which option ran.
+     */
+    private fun removeCloneDialog(a: VApp, name: String) {
+        val hasFiles = try { Store.hasPreservedFiles(this, a.pkg) } catch (_: Throwable) { false }
+        val liveInfo = try { Store.cloneFilesInfo(this, a.pkg) } catch (_: Throwable) { "" }
+        val removeDialog = AlertDialog.Builder(this)
+            .setTitle("Remove $name?")
+            .setMessage(
+                "Choose how to remove this clone:\n\n" +
+                    "1) Remove app only — the app is removed, but its files " +
+                    "(GEO-Space/Android/data, obb, media) are SAVED. Clone the " +
+                    "same app again later and the old files/data are restored." +
+                    (if (liveInfo.isNotBlank()) "\n   Files now: $liveInfo" else "") + "\n\n" +
+                    "2) Remove app + files — the app AND its files in the " +
+                    "GEO-Space Android folders are DELETED (cannot be undone)." +
+                    (if (hasFiles) "\n\nSaved files from an earlier removal also exist; option 2 deletes them too, option 1 keeps them for re-clone." else "")
+            )
+            .setItems(arrayOf(
+                "1) Remove app only (save files for re-clone)",
+                "2) Remove app + delete its Android files"
+            )) { _, w ->
+                removeClone(a, name, keepFiles = w == 0)
+            }
+            .setNegativeButton("Cancel", null)
+        FalconTheme.styleDialog(removeDialog.show())
+    }
+
+    /** v3.34: after a clone install/update, restore preserved files + toast. */
+    private fun afterCloneInstalled(pkg: String, userId: Int, labelText: String) {
+        Thread {
+            val restored = try { Store.restorePreservedFiles(this, pkg, userId) } catch (_: Throwable) { false }
+            if (restored) {
+                runOnUiThread {
+                    FalconTheme.toast(this, "✓ $labelText updated — old files/data restored", true)
+                }
             }
         }.start()
     }
@@ -1277,7 +1833,7 @@ open class Main : Activity() {
     }
 
     private fun busy(title: String, job: () -> String) {
-        val progress = AlertDialog.Builder(this).setTitle(title).setMessage("Working…").setCancelable(false).show()
+        val progress = AlertDialog.Builder(this).setTitle(title).setMessage("Working…").setCancelable(false).show().also { FalconTheme.styleDialog(it) }
         Thread {
             val result = try {
                 job()
@@ -1320,57 +1876,283 @@ open class Main : Activity() {
     private fun showStatus() = busy("Falcon-Os status") { AppTools.status(this) }
 
     private fun statusOverlaySettings() {
-        val lines = App.read(File(App.dir, "status_lines.txt")).toIntOrNull()?.coerceIn(2, 4) ?: 3
-        val alpha = App.read(File(App.dir, "status_alpha_default.txt")).toIntOrNull()?.coerceIn(15, 95) ?: 55
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 20, 40, 10) }
-        val lineLabel = TextView(this).apply { text = "Lines: $lines (2–4)"; setTextColor(0xffffffff.toInt()) }
-        val lineBar = SeekBar(this).apply {
-            max = 2; progress = lines - 2
+        // v3.31 full status-overlay customization: 1-20 lines, mid/full
+        // transparency, text + background colors, font size, icons on/off,
+        // field multi-select, field order, auto-overlay. Nothing removed:
+        // gamepad opacity/size and reset-positions stay below.
+        val lines0 = StatusMetrics.lines()
+        val alpha0 = StatusMetrics.alphaPct()
+        val font0 = StatusMetrics.fontSize()
+        var textColor = StatusMetrics.textColor()
+        var bgColor = StatusMetrics.bgColor()
+        var iconsOn = StatusMetrics.iconsOn()
+        var fields = StatusMetrics.enabledFields().toMutableList()
+
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), dp(8), dp(20), dp(4)) }
+        val scroll = ScrollView(this).apply { addView(box) }
+        fun lbl(t: String) = TextView(this).apply { text = t; setTextColor(0xffffffff.toInt()); textSize = 14f }
+        fun seek(maxV: Int, prog: Int, onP: (Int) -> Unit) = SeekBar(this).apply {
+            max = maxV; progress = prog
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                    lineLabel.text = "Lines: ${p + 2} (2–4)"
-                }
-                override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) {}
+                override fun onProgressChanged(s2: SeekBar?, pr: Int, u: Boolean) { onP(pr) }
+                override fun onStartTrackingTouch(s2: SeekBar?) {}
+                override fun onStopTrackingTouch(s2: SeekBar?) {}
             })
         }
-        val alphaLabel = TextView(this).apply { text = "Background transparency: $alpha% (25 mid / 75 solid)"; setTextColor(0xffffffff.toInt()) }
-        val alphaBar = SeekBar(this).apply {
-            max = 80; progress = (alpha - 15).coerceIn(0, 80)
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
-                    alphaLabel.text = "Background transparency: ${p + 15}% (25 mid / 75 solid)"
-                }
-                override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) {}
-            })
+
+        // Lines 1-20
+        val lineLabel = lbl("Lines: $lines0 (1–20)")
+        val lineBar = seek(19, lines0 - 1) { lineLabel.text = "Lines: ${it + 1} (1–20)" }
+        box.addView(lineLabel); box.addView(lineBar)
+
+        // Background transparency 5-95 (25 = mid, 55 default, 75 solid-ish, tap = full black)
+        val alphaLabel = lbl("Background: $alpha0% (25 mid · 55 default · 75 solid · 100 full black · tap overlay = full black)")
+        val alphaBar = seek(95, alpha0 - 5) { alphaLabel.text = "Background: ${it + 5}% (25 mid · 55 default · 75 solid · 100 full black · tap overlay = full black)" }
+        box.addView(alphaLabel); box.addView(alphaBar)
+
+        // Font size 8-16 (tenths)
+        val fontLabel = lbl("Text size: $font0")
+        val fontBar = seek(80, (font0 * 10).toInt() - 80) { fontLabel.text = "Text size: ${((it + 80) / 10.0)}" }
+        box.addView(fontLabel); box.addView(fontBar)
+
+        // Icons on/off (colored topic-matched SVG icons, no duplicates)
+        val iconSw = android.widget.Switch(this).apply {
+            text = if (iconsOn) "Status icons: ON (colored SVG)" else "Status icons: OFF (text only)"
+            setTextColor(-1); isChecked = iconsOn
+            setOnCheckedChangeListener { _, c ->
+                iconsOn = c
+                text = if (c) "Status icons: ON (colored SVG)" else "Status icons: OFF (text only)"
+            }
         }
-        box.addView(lineLabel); box.addView(lineBar); box.addView(alphaLabel); box.addView(alphaBar)
+        box.addView(iconSw)
+
+        // Auto status overlay for every clone open
+        val autoSw = android.widget.Switch(this).apply {
+            val on = sp.getBoolean("status_auto", false)
+            text = if (on) "Auto status overlay on every open: ON" else "Auto status overlay on every open: OFF (games always auto)"
+            setTextColor(-1); isChecked = on
+            setOnCheckedChangeListener { _, c ->
+                sp.edit().putBoolean("status_auto", c).apply()
+                text = if (c) "Auto status overlay on every open: ON" else "Auto status overlay on every open: OFF (games always auto)"
+            }
+        }
+        box.addView(autoSw)
+
+        // Text color presets
+        val textColorLabel = lbl("Text color: #%06X".format(textColor and 0xFFFFFF))
+        val textColorNames = arrayOf("Neon blue", "White", "Cyan", "Green", "Amber", "Red", "Violet", "Black")
+        val textColorVals = intArrayOf(
+            0xFF00BFFF.toInt(), 0xFFFFFFFF.toInt(), 0xFF00E5FF.toInt(), 0xFF69F0AE.toInt(),
+            0xFFFFC107.toInt(), 0xFFFF5252.toInt(), 0xFFB388FF.toInt(), 0xFF000000.toInt()
+        )
+        val textColorBtn = android.widget.Button(this).apply {
+            text = "Choose text color…"
+            setOnClickListener {
+                pick("Text color", textColorNames) { w ->
+                    textColor = textColorVals[w]
+                    textColorLabel.text = "Text color: ${textColorNames[w]} (#%06X)".format(textColor and 0xFFFFFF)
+                }
+            }
+        }
+        box.addView(textColorLabel); box.addView(textColorBtn)
+
+        // Background color presets
+        val bgColorLabel = lbl("Background color: #%06X".format(bgColor and 0xFFFFFF))
+        val bgColorNames = arrayOf("Black 2.0", "Royal blue", "Dark navy", "Pure black", "Dark green", "Dark red", "Dark violet", "Dark grey")
+        val bgColorVals = intArrayOf(
+            0xFF080808.toInt(), 0xFF1A237E.toInt(), 0xFF0A1428.toInt(), 0xFF000000.toInt(),
+            0xFF06231A.toInt(), 0xFF2A0606.toInt(), 0xFF170A2E.toInt(), 0xFF1B1B1B.toInt()
+        )
+        val bgColorBtn = android.widget.Button(this).apply {
+            text = "Choose background color…"
+            setOnClickListener {
+                pick("Background color", bgColorNames) { w ->
+                    bgColor = bgColorVals[w]
+                    bgColorLabel.text = "Background color: ${bgColorNames[w]} (#%06X)".format(bgColor and 0xFFFFFF)
+                }
+            }
+        }
+        box.addView(bgColorLabel); box.addView(bgColorBtn)
+
+        // Fields: multi-select (which lines show)
+        val fieldsLabel = lbl("Shown: ${fields.size} fields")
+        val fieldsBtn = android.widget.Button(this).apply {
+            text = "Choose fields to show…"
+            setOnClickListener {
+                val all = StatusMetrics.ALL_FIELDS
+                val labels = Array(all.size) { StatusMetrics.FIELD_LABELS[all[it]] ?: all[it] }
+                val checked = BooleanArray(all.size) { fields.contains(all[it]) }
+                FalconTheme.styleDialog(AlertDialog.Builder(this@Main).setTitle("Status fields")
+                    .setMultiChoiceItems(labels, checked) { _, i, c -> checked[i] = c }
+                    .setPositiveButton("OK") { _, _ ->
+                        val picked = all.indices.filter { checked[it] }.map { all[it] }
+                        fields = if (picked.isEmpty()) StatusMetrics.DEFAULT_FIELDS.toMutableList() else picked.toMutableList()
+                        fieldsLabel.text = "Shown: ${fields.size} fields — ${fields.joinToString(" · ") { StatusMetrics.FIELD_LABELS[it] ?: it }}"
+                    }
+                    .setNegativeButton("Cancel", null).show())
+            }
+        }
+        box.addView(fieldsLabel); box.addView(fieldsBtn)
+
+        // Order: tap a field, then tap its new position
+        val orderBtn = android.widget.Button(this).apply {
+            text = "Change field order…"
+            setOnClickListener {
+                if (fields.size < 2) { FalconTheme.toast(this@Main, "Enable at least 2 fields first"); return@setOnClickListener }
+                val names = Array(fields.size) { "${it + 1}. ${StatusMetrics.FIELD_LABELS[fields[it]] ?: fields[it]}" }
+                FalconTheme.styleDialog(AlertDialog.Builder(this@Main).setTitle("1) Tap field to move")
+                    .setItems(names) { _, from ->
+                        FalconTheme.styleDialog(AlertDialog.Builder(this@Main).setTitle("2) Tap new position")
+                            .setItems(names) { _, to ->
+                                val f = fields.removeAt(from)
+                                fields.add(to.coerceIn(0, fields.size), f)
+                                fieldsLabel.text = "Shown: ${fields.size} fields — ${fields.joinToString(" · ") { StatusMetrics.FIELD_LABELS[it] ?: it }}"
+                                FalconTheme.toast(this@Main, "Order saved on Save")
+                            }
+                            .setNegativeButton("Cancel", null).show())
+                    }
+                    .setNegativeButton("Cancel", null).show())
+            }
+        }
+        box.addView(orderBtn)
+
+        // Preview of current order
         box.addView(TextView(this).apply {
-            text = "\n• Drag overlay to move (position saved per app)\n• Tap overlay = full black / mid transparent\n• Shows FPS, ↓↑ KB/s, ping, CPU/GPU temp, power, app data"
+            text = "Now: ${fields.joinToString(" → ") { StatusMetrics.FIELD_LABELS[it] ?: it }}\n" +
+                "• Drag overlay to move (position saved per app)\n" +
+                "• Tap overlay = full black · tap outside = mid transparent\n" +
+                "• Near a side the text shrinks automatically\n" +
+                "• Shows FPS · ↓↑ speed · ping · CPU/GPU % + temps · all temps · power · battery · RAM · app data (1s + total) + app name · clock · storage\n" +
+                "• “—” means Android blocks that reading on this phone (honest, never faked)"
             setTextColor(0xff00bfff.toInt()); textSize = 12f
         })
-        AlertDialog.Builder(this).setTitle("Status overlay settings")
-            .setView(box)
+
+        FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("Status overlay settings")
+            .setView(scroll)
             .setPositiveButton("Save") { _, _ ->
-                App.write(File(App.dir, "status_lines.txt"), (lineBar.progress + 2).toString())
-                App.write(File(App.dir, "status_alpha_default.txt"), (alphaBar.progress + 15).toString())
-                // also as package-agnostic default key used when cfg missing
-                Toast.makeText(this, "Saved — reopen game / overlay to apply", Toast.LENGTH_LONG).show()
+                App.write(File(App.dir, "status_lines.txt"), (lineBar.progress + 1).toString())
+                App.write(File(App.dir, "status_alpha_default.txt"), (alphaBar.progress + 5).toString())
+                App.write(File(App.dir, "status_font.txt"), ((fontBar.progress + 80) / 10.0).toString())
+                App.write(File(App.dir, "status_icons.txt"), if (iconsOn) "1" else "0")
+                App.write(File(App.dir, "status_text_color.txt"), textColor.toString())
+                App.write(File(App.dir, "status_bg_color.txt"), bgColor.toString())
+                StatusMetrics.saveFields(fields)
+                FalconTheme.toast(this, "Saved — reopen game / overlay to apply", true)
             }
-            .setNeutralButton("Reset position") { _, _ ->
-                Toast.makeText(this, "Per-app position clears when that app's status_x/y files are removed", Toast.LENGTH_LONG).show()
+            .setNeutralButton("Reset positions") { _, _ ->
+                // Clear every per-app saved overlay position (status + pad layout).
+                AppTools.list().map { it.pkg }.distinct().forEach { pkg ->
+                    GameTools.cfg(pkg, "status_x").delete()
+                    GameTools.cfg(pkg, "status_y").delete()
+                    GameTools.cfg(pkg, "status_alpha").delete()
+                }
+                sp.edit().remove("stats_x").remove("stats_y").apply()
+                FalconTheme.toast(this, "All overlay positions reset", true)
             }
-            .setNegativeButton("Close", null).show()
+            .setNegativeButton("Close", null).show())
     }
 
     private fun modulesMenu() {
         val lines = Modules.statusLines(this)
-        val titles = Modules.ADDONS.map { it.title }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Add-on modules")
+        val titles = Modules.ADDONS.map { a ->
+            val pkg = if (a.packages.isEmpty()) null else Modules.installed(this, a)
+            a.title + if (a.packages.isEmpty()) " ✓ built-in"
+                else if (pkg != null) " ✓ already installed"
+                else " — not installed (tap = open, Get add-on below = download)"
+        }.toTypedArray() + arrayOf(
+            "Imported files (EXE / ISO / IPA) — open / remove",
+            "Get add-on… (official download / install picked APK)"
+        )
+        val dlg = AlertDialog.Builder(this).setTitle("Add-on modules")
             .setMessage(lines)
-            .setItems(titles) { _, w -> Modules.openAddon(this, Modules.ADDONS[w].id) }
-            .setNegativeButton("Close", null).show()
+            .setItems(titles) { _, w ->
+                when {
+                    w >= Modules.ADDONS.size + 1 -> getAddonMenu()
+                    w >= Modules.ADDONS.size -> importedAddonFilesMenu()
+                    else -> Modules.openAddon(this, Modules.ADDONS[w].id)
+                }
+            }
+            .setNegativeButton("Close", null)
+        FalconTheme.styleDialog(dlg.show())
+    }
+
+    /** v3.41: choose which add-on to get, then official page or picked-APK install. */
+    private fun getAddonMenu() {
+        val items = arrayOf(
+            "Winlator (EXE / Windows) — official download page",
+            "Vectras VM (ISO) — official download page",
+            "IPA runner — why there is no inbuilt runner",
+            "Shizuku — official page",
+            "Install a picked add-on APK… (system installer confirms)"
+        )
+        pick("Get add-on", items) { w ->
+            when (w) {
+                0 -> Modules.getAddon(this, "winlator")
+                1 -> Modules.getAddon(this, "vectras")
+                2 -> msg("IPA runner", Modules.needLine("ipa") + "\n\nResearched v3.41: modern IPA files are iOS binaries and cannot run natively on Android; tools like touchHLE only cover very old iOS games. GEO-Space keeps IPA files in GEO-Space/Apps/IPA and hands them to an installed IPA-runtime add-on when one exists.")
+                3 -> Modules.getAddon(this, "shizuku")
+                else -> startActivityForResult(
+                    Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/vnd.android.package-archive")
+                        .addCategory(Intent.CATEGORY_OPENABLE), REQ_ADDON_APK
+                )
+            }
+        }
+    }
+
+    /**
+     * v3.39: manager for imported .exe/.iso/.ipa files staged in
+     * GEO-Space/Apps/EXE|ISO|IPA. Tap a file -> Open in its add-on / Remove.
+     * "Remove all" deletes every imported EXE/ISO/IPA file.
+     */
+    private fun importedAddonFilesMenu() {
+        val files = Modules.importedAddonFiles(this)
+        if (files.isEmpty()) {
+            msg("Imported files", "No imported EXE / ISO / IPA files yet.\n\nPut files in GEO-Space/Apps/EXE, Apps/ISO or Apps/IPA, then open this again.")
+            return
+        }
+        val labels = Array(files.size) {
+            val f = files[it]
+            val ext = Modules.extOf(f.name).uppercase()
+            val addon = Modules.addonForExt(Modules.extOf(f.name))
+            val state = if (addon != null && Modules.installed(this, addon) != null) "add-on ready" else "add-on not installed"
+            "$ext  ${f.name}  (${Modules.sizeText(f)})\n$state"
+        }
+        pick("Imported EXE / ISO / IPA — tap file", labels) { i ->
+            val f = files[i]
+            val ext = Modules.extOf(f.name)
+            val addon = Modules.addonForExt(ext)
+            val addonName = addon?.title ?: "add-on"
+            val items = arrayOf(
+                "Open in $addonName",
+                "Remove this file",
+                "Remove ALL imported EXE/ISO/IPA files",
+                "Cancel"
+            )
+            pick("${f.name} (${Modules.sizeText(f)})", items) { w ->
+                when (w) {
+                    0 -> Thread {
+                        try { Modules.openFile(this, Uri.fromFile(f), f.name) }
+                        catch (t: Throwable) { App.logThrowable("Open imported ${f.name}", t) }
+                    }.start()
+                    1 -> confirm("Remove ${f.name} from GEO-Space? This deletes the file.") {
+                        Thread {
+                            val ok = Modules.removeImportedFile(f)
+                            runOnUiThread {
+                                FalconTheme.toast(this, if (ok) "Removed ${f.name} ✓" else "Could not remove ${f.name}", true)
+                            }
+                        }.start()
+                    }
+                    2 -> confirm("Remove ALL imported EXE/ISO/IPA files (${files.size}) from GEO-Space?") {
+                        Thread {
+                            val n = Modules.removeAllImportedFiles(this)
+                            runOnUiThread {
+                                FalconTheme.toast(this, if (n > 0) "Removed $n imported file(s) ✓" else "Nothing to remove", true)
+                            }
+                        }.start()
+                    }
+                }
+            }
+        }
     }
 
     private fun runExtra(i: Intent) {
@@ -1404,19 +2186,19 @@ open class Main : Activity() {
         val found = Store.dir(this, "Imports").listFiles()?.count {
             it.extension.lowercase() in listOf("apk", "apks", "xapk", "apkm")
         } ?: 0
-        AlertDialog.Builder(this)
+        FalconTheme.styleDialog(AlertDialog.Builder(this)
             .setTitle("Folder info & setup guide")
             .setMessage(
                 "Folder:\n${Store.root(this).path}\n\nFiles waiting in Imports: $found\n\n" +
-                    "1. Copy your APK / APKS / XAPK files into the Imports folder.\n" +
+                    "1. Copy your .apk / .apks / .xapk / .apkm files into the Imports folder (EXE → Apps/EXE, ISO → Apps/ISO, IPA → Apps/IPA).\n" +
                     "2. Tap Open folder below, then Import from folder.\n" +
-                    "3. Choose a Space.\n4. Tap the app on the home page to run it.\n\n" +
+                    "3. Tap the app on the home page to run it. EXE opens in Winlator, ISO in Vectras/QEMU when that add-on is installed.\n\n" +
                     "Split APKs: use Add → Import and select the base APK and all its splits together.\n\n" +
                     "32-bit only apps cannot run on a 64-bit phone."
             )
             .setPositiveButton("Open folder") { _, _ -> folder() }
             .setNegativeButton("Close", null)
-            .show()
+            .show())
     }
 
     private fun folder() {
@@ -1433,8 +2215,9 @@ open class Main : Activity() {
             appendLine()
             appendLine("Android/data/  – app data")
             appendLine("Android/obb/   – OBB files ($obbCount)")
+            appendLine("Android/media/ – cloned app media")
             appendLine("Apps/APK|APKS|XAPK|APKM|IPA|EXE|ISO")
-            appendLine("Downloads/  Shared/  Private/  Hides/")
+            appendLine("Download/ + Downloads/  Shared/  Private/  Hides/")
             appendLine()
             appendLine("Put APK / APKS / XAPK in Imports (${apks.size} found).")
         }
@@ -1444,7 +2227,7 @@ open class Main : Activity() {
         if (apks.isNotEmpty()) dialog.setPositiveButton("Import from folder") { _, _ ->
             multi("Imports", Array(apks.size) { apks[it].name }) { picked -> importFiles(picked.map { Uri.fromFile(apks[it]) }) }
         }
-        dialog.show()
+        FalconTheme.styleDialog(dialog.show())
     }
 
     private fun openSharedFolder() {
@@ -1465,28 +2248,32 @@ open class Main : Activity() {
             for (f in files) {
                 labels.add(f.name + if (f.isDirectory) "/" else "")
                 acts.add {
-                    AlertDialog.Builder(this).setTitle(f.name)
-                        .setItems(arrayOf("Open / view", "Share to primary apps", "Export to Downloads", "Delete")) { _, c ->
+                    FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle(f.name)
+                        .setItems(arrayOf("Open / view", "Share to primary apps", "Export to Downloads", "Export to GEO Download", "Delete")) { _, c ->
                             when (c) {
                                 0 -> try {
                                     startActivity(Intent.createChooser(
                                         Intent(Intent.ACTION_VIEW).setDataAndType(Uri.fromFile(f), "*/*")
                                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), f.name))
-                                } catch (t: Throwable) { Toast.makeText(this, t.message, Toast.LENGTH_SHORT).show() }
+                                } catch (t: Throwable) { FalconTheme.toast(this, t.message ?: "Could not open") }
                                 1 -> ShareBridge.shareOut(this, f)
                                 2 -> {
                                     val d = ShareBridge.exportToPrimaryDownloads(this, f)
-                                    Toast.makeText(this, if (d != null) "→ ${d.path}" else "Export failed", Toast.LENGTH_LONG).show()
+                                    FalconTheme.toast(this, if (d != null) "→ ${d.path}" else "Export failed", true)
                                 }
-                                3 -> { f.delete(); Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show() }
+                                3 -> {
+                                    val d = ShareBridge.exportToGeoDownloads(this, f)
+                                    FalconTheme.toast(this, if (d != null) "→ ${d.path}" else "Export failed", true)
+                                }
+                                4 -> { f.delete(); FalconTheme.toast(this, "Deleted") }
                             }
-                        }.show()
+                        }.show())
                 }
             }
-            AlertDialog.Builder(this).setTitle("Shared Folder")
+            FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("Shared Folder")
                 .setMessage("Primary ↔ Falcon OS\n${dir.path}")
                 .setItems(labels.toTypedArray()) { _, w -> acts[w]() }
-                .setNegativeButton("Close", null).show()
+                .setNegativeButton("Close", null).show())
         }
         if (Lock.isOn(this)) Lock.gate(this) { open() } else open()
     }
@@ -1503,15 +2290,15 @@ open class Main : Activity() {
             actions.add {
                 val shared = Store.shared(this).listFiles()?.filter { it.isFile }.orEmpty()
                 if (shared.isEmpty()) msg("Encrypt", "Put a file in Shared Folder first.")
-                else AlertDialog.Builder(this).setTitle("Encrypt from Shared")
+                else FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("Encrypt from Shared")
                     .setItems(Array(shared.size) { shared[it].name }) { _, w ->
                         try {
                             val out = PrivateVault.encryptFile(this, shared[w])
-                            Toast.makeText(this, "Encrypted → ${out.name}", Toast.LENGTH_LONG).show()
+                            FalconTheme.toast(this, "Encrypted → ${out.name}", true)
                         } catch (t: Throwable) {
                             msg("Encrypt failed", t.message ?: "?")
                         }
-                    }.setNegativeButton("Cancel", null).show()
+                    }.setNegativeButton("Cancel", null).show())
             }
             for (v in vaults) {
                 labels.add("🔓 ${v.name}")
@@ -1520,7 +2307,7 @@ open class Main : Activity() {
                         val dest = File(cacheDir, v.name.removeSuffix(".vault"))
                         PrivateVault.decryptFile(this, v, dest)
                         ShareBridge.shareOut(this, dest)
-                        Toast.makeText(this, "Decrypted (share sheet)", Toast.LENGTH_SHORT).show()
+                        FalconTheme.toast(this, "Decrypted (share sheet)")
                     } catch (t: Throwable) {
                         msg("Decrypt failed", t.message ?: "Wrong lock / corrupt")
                     }
@@ -1529,24 +2316,24 @@ open class Main : Activity() {
             for (p in plain) {
                 labels.add("📄 ${p.name}")
                 actions.add {
-                    AlertDialog.Builder(this).setTitle(p.name)
+                    FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle(p.name)
                         .setItems(arrayOf("Encrypt to vault", "Share out", "Delete")) { _, c ->
                             when (c) {
                                 0 -> try {
                                     PrivateVault.encryptFile(this, p); p.delete()
-                                    Toast.makeText(this, "Encrypted", Toast.LENGTH_SHORT).show()
+                                    FalconTheme.toast(this, "Encrypted")
                                 } catch (t: Throwable) { msg("Error", t.message ?: "?") }
                                 1 -> ShareBridge.shareOut(this, p)
-                                2 -> { p.delete(); Toast.makeText(this, "Deleted", Toast.LENGTH_SHORT).show() }
+                                2 -> { p.delete(); FalconTheme.toast(this, "Deleted") }
                             }
-                        }.show()
+                        }.show())
                 }
             }
             if (labels.size == 1) labels.add("(no vault files yet)")
-            AlertDialog.Builder(this).setTitle("Private Storage (AES vault)")
+            FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("Private Storage (AES vault)")
                 .setMessage("${dir.path}\nFingerprint: ${PrivateVault.fingerprint(this)}")
                 .setItems(labels.toTypedArray()) { _, w -> if (w < actions.size) actions[w]() }
-                .setNegativeButton("Close", null).show()
+                .setNegativeButton("Close", null).show())
         }
         if (Lock.isOn(this)) Lock.gate(this) { run() }
         else {
@@ -1559,25 +2346,29 @@ open class Main : Activity() {
         if (all.isEmpty()) return msg("Hidden apps", "No hidden apps.")
         val run = {
             val labels = Array(all.size) { label(all[it]) }
-            AlertDialog.Builder(this).setTitle("Hidden apps (${all.size})")
+            FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("Hidden apps (${all.size})")
                 .setItems(labels) { _, w ->
                     val a = all[w]
-                    AlertDialog.Builder(this).setTitle(label(a))
-                        .setItems(arrayOf("Show (unhide)", "Open", "Remove hide + open menu")) { _, c ->
+                    FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle(label(a))
+                        // v3.37: Remove was MISSING here (hidden clones could
+                        // never be removed from this screen). It now opens
+                        // the same 2-option remove dialog as everywhere else.
+                        .setItems(arrayOf("Show (unhide)", "Open", "Remove hide + open menu", "Remove clone…")) { _, c ->
                             when (c) {
                                 0 -> {
                                     sp.edit().putBoolean("hide_${a.key}", false).apply()
                                     Thread { cache = loadTiles(); runOnUiThread { home() } }.start()
-                                    Toast.makeText(this, "Visible again", Toast.LENGTH_SHORT).show()
+                                    FalconTheme.toast(this, "Visible again")
                                 }
                                 1 -> launch(a)
                                 2 -> {
                                     sp.edit().putBoolean("hide_${a.key}", false).apply()
                                     Thread { cache = loadTiles(); runOnUiThread { home(); appMenu(a) } }.start()
                                 }
+                                3 -> removeCloneDialog(a, label(a))
                             }
-                        }.setNegativeButton("Close", null).show()
-                }.setNegativeButton("Close", null).show()
+                        }.setNegativeButton("Close", null).show())
+                }.setNegativeButton("Close", null).show())
         }
         if (Lock.isOn(this)) Lock.gate(this) { run() } else run()
     }
@@ -1587,22 +2378,24 @@ open class Main : Activity() {
     private fun mode() = pick(
         "Falcon power mode",
         arrayOf(
-            "Performance (Always-on display / sustained perf)",
-            "Eco / Normal",
+            "⚡ Ultra Performance (fastest — sustained perf, screen held, fast status)",
+            "Balanced / Eco (normal)",
+            "🔋 Battery Saver (slow status sampling, no sustained perf)",
             "Light (battery save, no animations)"
         )
     ) {
         sp.edit()
             .putInt("power_mode", it)
             .putBoolean("perf", it == 0)
-            .putBoolean("light", it == 2)
+            .putBoolean("light", it == 3)
             .apply()
         applyPrefs()
         msg(
             "Mode set",
             when (it) {
-                0 -> "Performance: sustained performance + screen preference"
-                2 -> "Light: battery save, animations reduced"
+                0 -> "Ultra Performance: sustained performance ON, screen held while open, status overlay updates every 0.5s. Highest battery use."
+                2 -> "Battery Saver: sustained performance OFF, status overlay updates every 2.5s, ping sampling reduced. Longer battery life."
+                3 -> "Light: battery save, animations reduced, status overlay updates every 2.5s."
                 else -> "Eco: normal balanced mode"
             }
         )
@@ -1620,7 +2413,7 @@ open class Main : Activity() {
                 a.adjustStreamVolume(3, if (w == 0) 0 else if (w == 1) -100 else 100, 1)
             } catch (t: SecurityException) {
                 App.logThrowable("Volume change blocked", t)
-                Toast.makeText(this, "Blocked by Do Not Disturb", Toast.LENGTH_SHORT).show()
+                FalconTheme.toast(this, "Blocked by Do Not Disturb")
             }
         }
     }
@@ -1635,24 +2428,97 @@ open class Main : Activity() {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             hint = "MB"
         }
-        AlertDialog.Builder(this).setTitle("Custom MB").setView(e)
+        FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("Custom MB").setView(e)
             .setPositiveButton("OK") { _, _ ->
                 e.text.toString().toIntOrNull()?.takeIf { it > 0 }?.let { sp.edit().putInt("quota", it).apply() }
                 home()
-            }.show()
+            }.show())
     }
 
-    private fun network() = pick("Network", arrayOf("Wi-Fi", "Mobile data", "VPN", "Private DNS / Network", "Location")) { w ->
-        go(arrayOf(
-            Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_DATA_ROAMING_SETTINGS, "android.settings.VPN_SETTINGS",
-            Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_LOCATION_SOURCE_SETTINGS
-        )[w])
+    private fun network() {
+        val fastOn = sp.getBoolean("fast_net", true)
+        pick("Network", arrayOf(
+            if (fastOn) "⚡ Fast loading: ON (low-latency Wi-Fi lock)" else "Fast loading: OFF",
+            "Wi-Fi", "Mobile data", "VPN", "Private DNS / Network", "Location"
+        )) { w ->
+            if (w == 0) {
+                val nowOn = !fastOn
+                sp.edit().putBoolean("fast_net", nowOn).apply()
+                try { (applicationContext as? App)?.refreshFastNetworkLocks() } catch (_: Throwable) {}
+                FalconTheme.toast(this,
+                    if (nowOn) "Fast loading ON — cloned apps load without Wi-Fi power-save stalls"
+                    else "Fast loading OFF — normal Wi-Fi power saving", true)
+            } else {
+                go(arrayOf(
+                    Settings.ACTION_WIFI_SETTINGS, Settings.ACTION_DATA_ROAMING_SETTINGS, "android.settings.VPN_SETTINGS",
+                    Settings.ACTION_WIRELESS_SETTINGS, Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                )[w - 1])
+            }
+        }
+    }
+
+    /**
+     * v3.27 Notifications control center: master ON/OFF switch (applies
+     * instantly to Falcon OS + clone notifications), Android permission
+     * status, and a test notification. No Play Services is ever mentioned
+     * or required — everything uses the platform NotificationManager.
+     */
+    private fun notificationsSettings() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+        }
+        val onNow = Notify.isOn(this)
+        val sw = android.widget.Switch(this).apply {
+            text = if (onNow) "Falcon OS notifications: ON" else "Falcon OS notifications: OFF"
+            setTextColor(-1)
+            isChecked = onNow
+            setOnCheckedChangeListener { _, checked ->
+                Notify.setOn(this@Main, checked)
+                text = if (checked) "Falcon OS notifications: ON" else "Falcon OS notifications: OFF"
+                FalconTheme.toast(this@Main,
+                    if (checked) "Notifications ON — clone alerts show in real time"
+                    else "Notifications OFF — all Falcon OS alerts stopped")
+            }
+        }
+        box.addView(sw)
+        // v3.29: launch notifications stay OFF unless asked (spec: no launch spam).
+        val launchSw = android.widget.Switch(this).apply {
+            val lon = sp.getBoolean("launch_notif", false)
+            text = if (lon) "Launch notifications: ON" else "Launch notifications: OFF"
+            setTextColor(-1)
+            isChecked = lon
+            setOnCheckedChangeListener { _, checked ->
+                sp.edit().putBoolean("launch_notif", checked).apply()
+                text = if (checked) "Launch notifications: ON" else "Launch notifications: OFF"
+            }
+        }
+        box.addView(launchSw)
+        val permLine = when {
+            Build.VERSION.SDK_INT < 33 -> "Android permission: allowed (Android < 13 needs no prompt)"
+            notificationAccessGranted() -> "Android permission: allowed ✓"
+            else -> "Android permission: not allowed — tap below to allow it in Android settings"
+        }
+        box.addView(text(permLine, 13f, NEON).apply { gravity = Gravity.START })
+        box.addView(text(
+            "When ON, cloned-app notifications appear instantly as the clone posts them, plus Falcon OS launch/install alerts with the app icon. No Google Play Services needed.",
+            13f, -1).apply { gravity = Gravity.START })
+        FalconTheme.styleDialog(AlertDialog.Builder(this)
+            .setTitle("Notifications")
+            .setView(box)
+            .setPositiveButton("Test notification") { _, _ ->
+                Notify.setOn(this, true)
+                Notify.show(this, "Test", "Falcon OS notifications are working ✓")
+            }
+            .setNeutralButton("Android notification settings") { _, _ -> openNotificationSettings() }
+            .setNegativeButton("Close", null)
+            .show())
     }
 
     private fun record() {
         if (Recorder.running) {
             stopService(Intent(this, Recorder::class.java))
-            Toast.makeText(this, "Recording stopped", Toast.LENGTH_SHORT).show()
+            FalconTheme.toast(this, "Recording stopped")
         } else {
             val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             startActivityForResult(mpm.createScreenCaptureIntent(), 3)
@@ -1711,7 +2577,7 @@ open class Main : Activity() {
         emptySet()
     }
 
-    private fun missingBlackBoxRuntimePermissions(): List<String> {
+    private fun missingFalconRuntimePermissions(): List<String> {
         if (Build.VERSION.SDK_INT < 23) return emptyList()
         val declared = declaredHostPermissions()
         val candidates = mutableListOf(
@@ -1739,10 +2605,9 @@ open class Main : Activity() {
         Build.VERSION.SDK_INT >= 33 && applicationInfo.targetSdkVersion < 33
 
     private fun missingStartupAccess(): List<String> = buildList {
-        if (!notificationAccessGranted() && !notificationPromptManagedByAndroid()) {
-            add("Notifications (foreground-service status)")
-        }
-        if (missingBlackBoxRuntimePermissions().isNotEmpty()) add("Phone / call-log and legacy storage permissions for compatible cloned apps")
+        // v3.27: notifications are controlled by Menu → Notifications (ON/OFF
+        // switch). Never nag at startup and never mention Play Services.
+        if (missingFalconRuntimePermissions().isNotEmpty()) add("Phone / call-log and legacy storage permissions for compatible cloned apps")
         if (!fullStorageAccessGranted()) add("All-files access (Android 11+ shared storage compatibility)")
         if (!overlayAccessGranted()) add("Floating window (Falcon floating menu)")
         if (!batteryOptimizationIgnored()) add("Battery optimization exemption (optional background reliability)")
@@ -1760,7 +2625,7 @@ open class Main : Activity() {
             append("\nPhone/call-log access is for cloned apps that use those Android APIs. ")
             append("All-files access is a separate Android setting and exposes shared files. Grant only if you trust the apps you clone.")
         }
-        AlertDialog.Builder(this)
+        FalconTheme.styleDialog(AlertDialog.Builder(this)
             .setTitle("GEO-Space permissions")
             .setMessage(details)
             .setPositiveButton("Review missing access") { _, _ ->
@@ -1769,7 +2634,7 @@ open class Main : Activity() {
                 advanceStartupAccessFlow()
             }
             .setNegativeButton("Not now", null)
-            .show()
+            .show())
     }
 
     private fun advanceStartupAccessFlow() {
@@ -1777,52 +2642,27 @@ open class Main : Activity() {
         when (permissionFlowStage) {
             0 -> {
                 permissionFlowStage = 1
-                // This project pins BlackBox at targetSdkVersion 28. Android owns
-                // the first POST_NOTIFICATIONS prompt for targets <=32 after a
-                // channel is created; this route is for a prior denial.
-                if (Build.VERSION.SDK_INT >= 33 && !notificationAccessGranted()) {
-                    if (applicationInfo.targetSdkVersion >= 33) {
-                        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), requestNotificationsCode)
-                    } else {
-                        AlertDialog.Builder(this)
-                            .setTitle("Notifications are disabled")
-                            .setMessage("Android controls the first notification prompt for this build. If it was already declined, open GEO-Space notification settings to enable foreground-service notifications.")
-                            .setPositiveButton("Open notification settings") { _, _ ->
-                                permissionSettingsReturnPending = true
-                                try {
-                                    startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                                        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                                    })
-                                } catch (t: Throwable) {
-                                    permissionSettingsReturnPending = false
-                                    App.logThrowable("Open notification settings failed", t)
-                                    advanceStartupAccessFlow()
-                                }
-                            }
-                            .setNegativeButton("Skip") { _, _ -> advanceStartupAccessFlow() }
-                            .show()
-                    }
-                    return
-                }
+                // v3.27: no notification prompt in the startup flow at all.
+                // Users control notifications from Menu → Notifications.
                 advanceStartupAccessFlow()
             }
             1 -> {
                 permissionFlowStage = 2
-                val missing = missingBlackBoxRuntimePermissions()
+                val missing = missingFalconRuntimePermissions()
                 if (missing.isNotEmpty()) {
-                    AlertDialog.Builder(this)
-                        .setTitle("BlackBox app compatibility permissions")
+                    FalconTheme.styleDialog(AlertDialog.Builder(this)
+                        .setTitle("Falcon OS app compatibility permissions")
                         .setMessage("Some cloned apps use phone, call-log or shared-storage APIs. Only grant these permissions if you trust the apps you clone. Call-log access can expose call history and phone numbers.")
                         .setPositiveButton("Request missing permissions") { _, _ ->
                             try {
                                 requestPermissions(missing.toTypedArray(), requestRuntimeAccessCode)
                             } catch (t: Throwable) {
-                                App.logThrowable("Request BlackBox runtime permissions failed", t)
+                                App.logThrowable("Request Falcon OS runtime permissions failed", t)
                                 advanceStartupAccessFlow()
                             }
                         }
                         .setNegativeButton("Skip") { _, _ -> advanceStartupAccessFlow() }
-                        .show()
+                        .show())
                     return
                 }
                 advanceStartupAccessFlow()
@@ -1830,9 +2670,9 @@ open class Main : Activity() {
             2 -> {
                 permissionFlowStage = 3
                 if (Build.VERSION.SDK_INT >= 30 && allFilesAccessDeclared() && !fullStorageAccessGranted()) {
-                    AlertDialog.Builder(this)
+                    FalconTheme.styleDialog(AlertDialog.Builder(this)
                         .setTitle("Allow all-files access")
-                        .setMessage("The BlackBox engine declares all-files access for cloned-app shared-storage compatibility. This grants broad access to shared files. Allow it only if you trust your cloned apps; APK import itself continues to work with the file picker.")
+                        .setMessage("The Falcon OS engine declares all-files access for cloned-app shared-storage compatibility. This grants broad access to shared files. Allow it only if you trust your cloned apps; APK import itself continues to work with the file picker.")
                         .setPositiveButton("Open storage settings") { _, _ ->
                             permissionSettingsReturnPending = true
                             try {
@@ -1847,7 +2687,7 @@ open class Main : Activity() {
                             }
                         }
                         .setNegativeButton("Skip") { _, _ -> advanceStartupAccessFlow() }
-                        .show()
+                        .show())
                     return
                 }
                 advanceStartupAccessFlow()
@@ -1855,7 +2695,7 @@ open class Main : Activity() {
             3 -> {
                 permissionFlowStage = 4
                 if (!overlayAccessGranted()) {
-                    AlertDialog.Builder(this)
+                    FalconTheme.styleDialog(AlertDialog.Builder(this)
                         .setTitle("Allow floating window")
                         .setMessage("Falcon's floating menu needs the Android 'Display over other apps' setting. GEO-Space will not enable it without your approval.")
                         .setPositiveButton("Open settings") { _, _ ->
@@ -1872,7 +2712,7 @@ open class Main : Activity() {
                             }
                         }
                         .setNegativeButton("Skip") { _, _ -> advanceStartupAccessFlow() }
-                        .show()
+                        .show())
                     return
                 }
                 advanceStartupAccessFlow()
@@ -1880,7 +2720,7 @@ open class Main : Activity() {
             4 -> {
                 permissionFlowStage = 5
                 if (Build.VERSION.SDK_INT >= 23 && !batteryOptimizationIgnored()) {
-                    AlertDialog.Builder(this)
+                    FalconTheme.styleDialog(AlertDialog.Builder(this)
                         .setTitle("Background reliability (optional)")
                         .setMessage("You can allow GEO-Space to be excluded from battery optimization. This is optional and may increase battery use. Choose Allow only if you need the floating menu to keep running in the background.")
                         .setPositiveButton("Open battery settings") { _, _ ->
@@ -1897,7 +2737,7 @@ open class Main : Activity() {
                             }
                         }
                         .setNegativeButton("Skip") { _, _ -> advanceStartupAccessFlow() }
-                        .show()
+                        .show())
                     return
                 }
                 advanceStartupAccessFlow()
@@ -1905,7 +2745,7 @@ open class Main : Activity() {
             else -> {
                 permissionFlowActive = false
                 permissionFlowStage = 0
-                App.log("Startup permission review completed: notifications=${notificationAccessGranted()}, runtimeMissing=${missingBlackBoxRuntimePermissions()}, allFiles=${fullStorageAccessGranted()}, overlay=${overlayAccessGranted()}, batteryExempt=${batteryOptimizationIgnored()}")
+                App.log("Startup permission review completed: notifications=${notificationAccessGranted()}, runtimeMissing=${missingFalconRuntimePermissions()}, allFiles=${fullStorageAccessGranted()}, overlay=${overlayAccessGranted()}, batteryExempt=${batteryOptimizationIgnored()}")
             }
         }
     }
@@ -1920,7 +2760,7 @@ open class Main : Activity() {
             App.log("Notification permission result: ${grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED}")
             advanceStartupAccessFlow()
         } else if (permissionFlowActive && requestCode == requestRuntimeAccessCode) {
-            App.log("BlackBox runtime permission results: ${permissions.zip(grantResults.toList()).joinToString { (name, result) -> "$name=${result == PackageManager.PERMISSION_GRANTED}" }}")
+            App.log("Falcon OS runtime permission results: ${permissions.zip(grantResults.toList()).joinToString { (name, result) -> "$name=${result == PackageManager.PERMISSION_GRANTED}" }}")
             advanceStartupAccessFlow()
         }
     }
@@ -1945,7 +2785,7 @@ open class Main : Activity() {
             append("Notifications: ").append(if (notificationAccessGranted()) "allowed" else "not allowed / Android system controlled").append('\n')
             append("Floating window: ").append(if (overlayAccessGranted()) "allowed" else "not allowed").append('\n')
             append("Battery optimization: ").append(if (batteryOptimizationIgnored()) "exempted" else "optimized (default)").append('\n')
-            append("Phone / call-log / legacy storage permissions missing: ").append(missingBlackBoxRuntimePermissions().joinToString().ifBlank { "none" }).append('\n')
+            append("Phone / call-log / legacy storage permissions missing: ").append(missingFalconRuntimePermissions().joinToString().ifBlank { "none" }).append('\n')
             append("All-files access: ").append(if (fullStorageAccessGranted()) "granted / not required on this Android version" else "not granted").append('\n')
             append("Wake lock: declared; held only during screen recording\n")
             append("Boot receiver: ").append(if (sp.getBoolean("auto_start_bubble", false)) "auto-start enabled" else "auto-start disabled")
@@ -1961,18 +2801,18 @@ open class Main : Activity() {
         if (!notificationAccessGranted()) {
             dialog.setNegativeButton("Notification settings") { _, _ -> openNotificationSettings() }
         }
-        dialog.show()
+        FalconTheme.styleDialog(dialog.show())
     }
 
     private fun toggleBootAutoStart() {
         val enabled = sp.getBoolean("auto_start_bubble", false)
         if (enabled) {
             sp.edit().putBoolean("auto_start_bubble", false).apply()
-            Toast.makeText(this, "Falcon Menu auto-start disabled", Toast.LENGTH_SHORT).show()
+            FalconTheme.toast(this, "Falcon Menu auto-start disabled")
             return
         }
         if (!overlayAccessGranted()) {
-            AlertDialog.Builder(this)
+            FalconTheme.styleDialog(AlertDialog.Builder(this)
                 .setTitle("Floating window required")
                 .setMessage("Allow Display over other apps first. Then enable boot auto-start from Permissions & background access.")
                 .setPositiveButton("Open settings") { _, _ ->
@@ -1983,11 +2823,11 @@ open class Main : Activity() {
                     }
                 }
                 .setNegativeButton("Cancel", null)
-                .show()
+                .show())
             return
         }
         sp.edit().putBoolean("auto_start_bubble", true).apply()
-        Toast.makeText(this, "Falcon Menu will start after reboot", Toast.LENGTH_LONG).show()
+        FalconTheme.toast(this, "Falcon Menu will start after reboot", true)
     }
 
     private fun engineHealth() {
@@ -2006,7 +2846,7 @@ open class Main : Activity() {
             append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append('\n')
             append("Virtual apps: ").append(installed).append('\n')
             append("RAM available: ").append(mem.availMem / 1048576).append(" / ").append(mem.totalMem / 1048576).append(" MB\n")
-            append("Storage used: ").append(used / 1048576).append(" MB / ").append(sp.getInt("quota", 65536)).append(" MB\n")
+            append("Storage used: ").append(used / 1048576).append(" MB / ").append(sp.getInt("quota", 1024)).append(" MB\n")
             append("Crash log: ").append(if (File(App.dir, "log.txt").exists()) "available" else "empty")
         }
         App.log("Engine health checked: $state")
@@ -2014,7 +2854,7 @@ open class Main : Activity() {
     }
 
     private fun shareDiagnostics() {
-        AlertDialog.Builder(this)
+        FalconTheme.styleDialog(AlertDialog.Builder(this)
             .setTitle("Export diagnostics?")
             .setMessage("The report includes Android/device details, virtual-engine status, installed virtual-app count local crash logs and the system log of your cloned apps. Review it before sharing; logs may contain app names, file paths, web addresses or account details.")
             .setNegativeButton("Cancel", null)
@@ -2048,7 +2888,7 @@ open class Main : Activity() {
                     App.logThrowable("Diagnostics export failed", t)
                     msg("Export failed", t.message ?: t.javaClass.simpleName)
                 }
-            }.show()
+            }.show())
     }
 
     
@@ -2068,7 +2908,7 @@ open class Main : Activity() {
             appendLine("Company / community: GEOCENTRIX-LK")
             appendLine("Owner: BIG BOSS")
             appendLine()
-            appendLine("Virtual engine: NewBlackbox (BlackBox family)")
+            appendLine("Virtual engine: Falcon OS")
             appendLine("Work Profile: not used")
             appendLine("Google Play: removed — APK / engine install only")
             appendLine()
@@ -2088,17 +2928,86 @@ open class Main : Activity() {
             setPadding(dp(20), dp(16), dp(20), dp(16))
             background = glass()
         }
-        AlertDialog.Builder(this)
+        FalconTheme.styleDialog(AlertDialog.Builder(this)
             .setTitle("About")
             .setView(tv)
             .setPositiveButton("Engine") { _, _ -> engines() }
             .setNegativeButton("Close", null)
-            .show()
+            .show())
+    }
+
+    /** v3.29 Performance center: power mode + fast loading + smooth/auto options in one place. */
+    private fun performance() {
+        val pm = sp.getInt("power_mode", 1)
+        val fastOn = sp.getBoolean("fast_net", true)
+        val launchOn = sp.getBoolean("launch_notif", false)
+        val items = arrayOf(
+            "Power mode: ${arrayOf("Ultra Performance", "Balanced", "Battery Saver", "Light")[pm.coerceIn(0, 3)]}",
+            if (fastOn) "Fast loading: ON (low-latency Wi-Fi lock)" else "Fast loading: OFF",
+            if (launchOn) "Launch notifications: ON" else "Launch notifications: OFF",
+            if (sp.getBoolean("status_auto", false)) "Auto status overlay every open: ON" else "Auto status overlay every open: OFF (games always auto)",
+            "Status overlay speed follows power mode (Ultra 0.5s · Balanced 1s · Saver/Light 2.5s)",
+            "Close"
+        )
+        pick("Performance — ultra fast · battery save · smooth", items) { w ->
+            when (w) {
+                0 -> mode()
+                1 -> network()
+                2 -> notificationsSettings()
+                3 -> {
+                    val now = !sp.getBoolean("status_auto", false)
+                    sp.edit().putBoolean("status_auto", now).apply()
+                    FalconTheme.toast(this, if (now) "Auto status overlay ON for every clone open" else "Auto status overlay OFF (games still auto)", true)
+                }
+                4 -> msg("Performance", "Status sampling: Ultra 0.5s, Balanced 1s, Battery Saver/Light 2.5s.\nUltra = sustained performance + screen held + fast Wi-Fi lock (most battery).\nBattery Saver = no sustained perf, slower sampling, longer battery.\nLight = battery save, no animations.\nFast loading lock is held only in the GEO-Space main process (v3.28+).")
+                else -> {}
+            }
+        }
+    }
+
+    /** v3.29 Intents: clone <-> primary routing in one list (spec: intent options filter). */
+    private fun intentsScreen() {
+        val clones = try { AppTools.list() } catch (_: Throwable) { emptyList() }
+        if (clones.isEmpty()) return msg("Intents", "No cloned apps yet. Add apps first, then use Intents to route between Falcon OS and the phone.")
+        val labels = Array(clones.size) { "${label(clones[it])}  •  Space ${clones[it].userId + 1}\n${clones[it].pkg}" }
+        FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("Intents — Falcon OS <-> phone")
+            .setItems(labels) { _, w ->
+                val a = clones[w]
+                val name = label(a)
+                FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle(name)
+                    .setItems(arrayOf(
+                        "Open inside Falcon OS",
+                        "Open the phone copy (primary)",
+                        "Share a file to this clone (via Shared Folder)",
+                        "Copy package name"
+                    )) { _, c ->
+                        when (c) {
+                            0 -> launch(a)
+                            1 -> {
+                                val li = packageManager.getLaunchIntentForPackage(a.pkg)
+                                if (li != null) startActivity(li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                                else msg("Intents", "${a.pkg} is not installed on the phone (imported copy only).")
+                            }
+                            2 -> {
+                                val dir = Store.shared(this)
+                                ShareBridge.shareOut(this, dir)
+                                FalconTheme.toast(this, "Shared Folder: ${dir.path}", true)
+                            }
+                            else -> {
+                                val cm = getSystemService(android.content.ClipboardManager::class.java)
+                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("pkg", a.pkg))
+                                FalconTheme.toast(this, "Package copied")
+                            }
+                        }
+                    }
+                    .setNegativeButton("Close", null).show())
+            }
+            .setNegativeButton("Close", null).show())
     }
 
     private fun shot() {
         if (Recorder.running) {
-            Toast.makeText(this, "Stop recording first", Toast.LENGTH_SHORT).show()
+            FalconTheme.toast(this, "Stop recording first")
             return
         }
         val mpm = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager

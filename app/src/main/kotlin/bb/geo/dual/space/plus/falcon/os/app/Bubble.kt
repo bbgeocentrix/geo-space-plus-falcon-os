@@ -24,7 +24,6 @@ import android.widget.ImageView
 import android.widget.TextView
 import android.widget.FrameLayout
 import android.view.ViewGroup
-import android.widget.Toast
 import java.io.File
 import kotlin.math.abs
 
@@ -44,11 +43,7 @@ class Bubble : Service() {
     private val h = Handler(Looper.getMainLooper())
     private var hideRunnable: Runnable? = null
     private val NEON = 0xff00bfff.toInt()
-    private var gameChip: ImageView? = null
-    private var gameChipLp: WindowManager.LayoutParams? = null
-    private var padLayer: FrameLayout? = null
-    private var padVisible = false
-    private var gameCtrlVisible = true
+    // v3.41: on-screen gamepad + floating game chip FULLY REMOVED.
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -73,9 +68,12 @@ class Bubble : Service() {
             }
         }
         val game = intent?.getBooleanExtra("game", false) == true
+        // v3.33 launched-app detection: Main passes the exact clone it opened.
+        intent?.getStringExtra("pkg")?.takeIf { it.isNotBlank() }?.let { bubPkg = it }
+        intent?.getStringExtra("appname")?.takeIf { it.isNotBlank() }?.let { bubLabel = it }
+        if (bubPkg == null) detectLaunched()
         if (bubble != null) {
             if (game) showStats()
-            showGameControlChip()
             return START_STICKY
         }
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
@@ -148,11 +146,6 @@ class Bubble : Service() {
             wm!!.addView(bubble, lp)
             scheduleAutoHide()
             if (game || getSharedPreferences("s", 0).getBoolean("stats", false)) showStats()
-            // Always show game-control floating icon when overlay is allowed
-            showGameControlChip()
-            if (game || File(App.dir, "macro.all").exists() || getSharedPreferences("s", 0).getBoolean("pad", false)) {
-                // Ready gamepad layer toggled from the chip
-            }
         } catch (e: Exception) {
             App.log("bubble: $e")
             stopSelf()
@@ -160,11 +153,18 @@ class Bubble : Service() {
         return START_STICKY
     }
 
-    private var stats: TextView? = null
+    private var stats: StatusView? = null
     private var lastRx = 0L
     private var lastTx = 0L
+    // v3.29: Bubble status overlay reuses StatusMetrics (same 2-4 lines,
+    // CPU/temp/power/app-data/app-name) instead of its old fixed 2 lines.
+    private var bubRx = -1L
+    private var bubTx = -1L
+    private var bubPkg: String? = null
+    private var bubLabel: String? = null
     @Volatile private var fpsCount = 0
     @Volatile private var fpsValue = 0
+    private var fpsWindowAt = 0L
     @Volatile private var pingMs = -1
     private var pingBusy = false
     private var frameCb: android.view.Choreographer.FrameCallback? = null
@@ -186,8 +186,19 @@ class Bubble : Service() {
                 val down = speed(downB)
                 val up = speed(upB)
 
-                fpsValue = fpsCount
-                fpsCount = 0
+                // v3.33 CORRECT FPS: frames counted over a true 1s window,
+                // divided by elapsed seconds, then smoothed. Old code copied
+                // the raw count every tick, so Ultra (0.5s) halved it and
+                // Saver (2.5s) multiplied it — always wrong.
+                val nowMs = android.os.SystemClock.uptimeMillis()
+                if (fpsWindowAt == 0L) fpsWindowAt = nowMs
+                val elapsed = (nowMs - fpsWindowAt).coerceAtLeast(1L)
+                if (elapsed >= 1000L) {
+                    val raw = (fpsCount * 1000L / elapsed).toInt()
+                    fpsValue = StatusMetrics.fpsSmooth(raw)
+                    fpsCount = 0
+                    fpsWindowAt = nowMs
+                }
 
                 val mem = android.app.ActivityManager.MemoryInfo()
                 (getSystemService(ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(mem)
@@ -202,21 +213,50 @@ class Bubble : Service() {
                 val gpu = readGpu()
                 val pingStr = if (pingMs >= 0) "${pingMs}ms" else "…"
 
-                // Two lines: network/fps/ping then system
-                view.text =
-                    "↓$down  ↑$up  FPS $fpsValue  Ping $pingStr\n" +
-                    "GPU $gpu  $tempStr  $power  RAM $ramPct%"
+// v3.29: full StatusMetrics lines (2-4 per settings): fps/net/ping,
+                // CPU+temp/GPU+temp/RAM, battery/power/app data, app name.
+                try {
+                    val uid0 = android.os.Process.myUid()
+                    // v3.36: ALWAYS re-detect. Old code detected once, so the
+                    // status kept showing the first app after switching games.
+                    // A different running app now takes over instantly and
+                    // its data counters reset (StatusMetrics handles the pkg
+                    // change; bubRx/bubTx reset here for a clean first rate).
+                    val prevPkg = bubPkg
+                    detectLaunched()
+                    if (bubPkg != null && prevPkg != null && bubPkg != prevPkg) { bubRx = -1L; bubTx = -1L }
+                    val (snap0, traf0) = StatusMetrics.snapshot(this@Bubble, fpsValue, bubPkg ?: this@Bubble.packageName, bubLabel ?: "Falcon OS", uid0, bubRx, bubTx)
+                    bubRx = traf0.first; bubTx = traf0.second
+                    view.bind(snap0, StatusMetrics.textColor(), StatusMetrics.fontSize(), StatusMetrics.iconsOn())
+                } catch (_: Throwable) {
+                    view.bindPlain("↓$down  ↑$up  FPS $fpsValue  Ping $pingStr  GPU $gpu  $tempStr  $power  RAM $ramPct%", StatusMetrics.textColor(), StatusMetrics.fontSize())
+                }
 
                 maybePing()
             } catch (t: Throwable) {
                 App.logThrowable("status tick", t)
             }
-            h.postDelayed(this, 1000)
+            // v3.26 power-aware: Ultra=500ms, Balanced=1000ms, Battery Saver/Light=2500ms.
+            val pm = try { getSharedPreferences("s", 0).getInt("power_mode", 1) } catch (_: Throwable) { 1 }
+            h.postDelayed(this, when (pm) { 0 -> 500L; 2, 3 -> 2500L; else -> 1000L })
         }
+    }
+
+    /** v3.36: find the launched clone via the shared auto-detect
+     *  (StatusMetrics.resolveApp): running clone process wins, then the
+     *  last launched app remembered by Main. Safe to call every tick. */
+    private fun detectLaunched() {
+        try {
+            val r = StatusMetrics.resolveApp(bubPkg)
+            bubPkg = r.pkg
+            bubLabel = r.label
+        } catch (_: Throwable) {}
     }
 
     private fun startFpsCounter() {
         stopFpsCounter()
+        fpsWindowAt = android.os.SystemClock.uptimeMillis()
+        StatusMetrics.fpsReset()
         val cb = object : android.view.Choreographer.FrameCallback {
             override fun doFrame(frameTimeNanos: Long) {
                 fpsCount++
@@ -368,27 +408,89 @@ class Bubble : Service() {
 
     private fun showStats() {
         if (stats != null) return
-        val view = TextView(this).apply {
-            textSize = 10f
-            setTextColor(NEON)
-            setBackgroundColor(0xdd080808.toInt())
-            setPadding(14, 6, 14, 6)
-            maxLines = 2
-            text = "Status…"
+        // v3.31: shared icon-row StatusView; drag to move, tap toggles
+        // full-black / mid-transparent (saved %). Position kept in prefs.
+        val alphaPct0 = (App.read(File(App.dir, "status_alpha_default.txt")).toIntOrNull() ?: 55).coerceIn(5, 100)
+        val view = StatusView(this).apply {
+            applyStyle(alphaPct0, StatusMetrics.bgColor())
+            bindPlain("Status…", StatusMetrics.textColor(), StatusMetrics.fontSize())
         }
         val type = lp?.type ?: if (Build.VERSION.SDK_INT >= 26)
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else
             @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        val sp = getSharedPreferences("s", 0)
+        val savedX = sp.getInt("stats_x", Int.MIN_VALUE)
+        val savedY = sp.getInt("stats_y", Int.MIN_VALUE)
         val params = WindowManager.LayoutParams(
             -2, -2, type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         ).apply {
-            gravity = Gravity.BOTTOM or Gravity.END
-            x = 8
-            y = 8
+            gravity = if (savedX == Int.MIN_VALUE) Gravity.BOTTOM or Gravity.END else Gravity.TOP or Gravity.START
+            x = if (savedX == Int.MIN_VALUE) 8 else savedX
+            y = if (savedY == Int.MIN_VALUE) 8 else savedY
             alpha = 0.92f
+        }
+        var dX = 0f; var dY = 0f; var moved = false
+        var startX = 0; var startY = 0
+        view.setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    // v3.32: drag in SCREEN coordinates. The old code used
+                    // v.x/v.y (view-local = 0) so the first move jumped.
+                    // params.x/y are gravity-relative offsets, so track the
+                    // grab offset from the window's top-left corner instead.
+                    val loc = intArrayOf(0, 0)
+                    v.getLocationOnScreen(loc)
+                    dX = e.rawX - loc[0]; dY = e.rawY - loc[1]
+                    startX = params.x; startY = params.y
+                    moved = false
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val loc = intArrayOf(0, 0)
+                    v.getLocationOnScreen(loc)
+                    val nx = (e.rawX - dX).toInt()
+                    val ny = (e.rawY - dY).toInt()
+                    if (kotlin.math.abs(nx - loc[0]) + kotlin.math.abs(ny - loc[1]) > 6) moved = true
+                    // Keep TOP|START gravity so x/y map directly to screen px.
+                    if (params.gravity != (Gravity.TOP or Gravity.START)) {
+                        params.gravity = Gravity.TOP or Gravity.START
+                    }
+                    params.x = nx; params.y = ny
+                    // Side-snap: hug left/right edge -> compact (same as in-game).
+                    val sw = v.context.resources.displayMetrics.widthPixels
+                    val side = nx < sw * 0.2f || nx > sw * 0.7f
+                    val sc = if (side) 0.92f else 1f
+                    v.scaleX = sc; v.scaleY = sc
+                    try { wm!!.updateViewLayout(v, params) } catch (_: Exception) {}
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (moved) {
+                        getSharedPreferences("s", 0).edit()
+                            .putInt("stats_x", params.x).putInt("stats_y", params.y).apply()
+                    } else {
+                        // Tap overlay = full black; tap again or outside tap = mid transparent (saved %).
+                        val full = view.background?.alpha == 255
+                        val mid = (App.read(File(App.dir, "status_alpha_default.txt")).toIntOrNull() ?: 55).coerceIn(5, 100)
+                        if (full) {
+                            view.applyStyle(mid, StatusMetrics.bgColor())
+                        } else {
+                            view.background?.alpha = 255
+                        }
+                    }
+                    true
+                }
+                android.view.MotionEvent.ACTION_OUTSIDE -> {
+                    // Outside tap = back to saved mid transparency.
+                    val mid = (App.read(File(App.dir, "status_alpha_default.txt")).toIntOrNull() ?: 55).coerceIn(5, 100)
+                    view.applyStyle(mid, StatusMetrics.bgColor())
+                    true
+                }
+                else -> false
+            }
         }
         try {
             wm!!.addView(view, params)
@@ -398,7 +500,7 @@ class Bubble : Service() {
             startFpsCounter()
             maybePing()
             h.postDelayed(tick, 400)
-            App.log("Status overlay ON (net/fps/ping/gpu/temp/power)")
+            App.log("Status overlay ON (icons fps/net/ping/cpu/gpu/temp/power/data)")
         } catch (e: Exception) {
             App.log("status line: $e")
         }
@@ -508,27 +610,29 @@ class Bubble : Service() {
             getSharedPreferences("s", 0).edit().putBoolean("stats", on).apply()
             if (on) showStats() else hideStats()
         }
-        row("☰  Falcon menu") { openPanel("menu", null) }
-        row(if (padVisible) "🎛  On-screen gamepad: ON" else "🎛  On-screen gamepad: OFF") {
-            if (padVisible) hidePad() else showPad()
-            dismissPanel()
-        }
-        row(if (gameChip != null) "🎮  Game control icon: ON" else "🎮  Game control icon: OFF") {
-            if (gameChip != null) hideGameControlChip() else showGameControlChip()
-            dismissPanel()
-        }
-        val macroOn = File(App.dir, "macro.all").exists()
-        row(if (macroOn) "🎮  Macro / game controls: ON" else "🎮  Macro / game controls: OFF") {
-            background("Macro") {
-                val flag = File(App.dir, "macro.all")
-                AppTools.list().forEach {
-                    if (macroOn) GameTools.cfg(it.pkg, "on").delete() else App.write(GameTools.cfg(it.pkg, "on"), "1")
+        // v3.33 transparent controls on the floating panel (no Settings trip).
+        val curAlpha = (App.read(File(App.dir, "status_alpha_default.txt")).toIntOrNull() ?: 55).coerceIn(5, 100)
+        row("🎨  Overlay transparency: $curAlpha% — change…") {
+            val names = arrayOf("25% mid transparent", "55% default", "75% solid-ish", "100% full black")
+            val vals = intArrayOf(25, 55, 75, 100)
+            FalconTheme.styleDialog(android.app.AlertDialog.Builder(this@Bubble).setTitle("Status overlay background")
+                .setItems(names) { _, w ->
+                    val pct = vals[w]
+                    App.write(File(App.dir, "status_alpha_default.txt"), pct.toString())
+                    stats?.applyStyle(pct, StatusMetrics.bgColor())
+                    FalconTheme.toast(this@Bubble, "Background $pct% (tap overlay = full black, outside = this)")
                 }
-                if (macroOn) flag.delete() else App.write(flag, "1")
-                AppTools.killAll(this)
-                "Macro ${if (macroOn) "off" else "on"}. Open the app again."
-            }
+                .setNegativeButton("Close", null).show())
         }
+        infoRow("📊  All status now") {
+            // Fresh all-status line incl. detected launched app name (v3.36:
+            // always re-detect so switching games shows the right app).
+            detectLaunched()
+            val uidA = android.os.Process.myUid()
+            val (snapA, _) = StatusMetrics.snapshot(this@Bubble, fpsValue, bubPkg ?: packageName, bubLabel ?: "Falcon OS", uidA, -1L, -1L)
+            StatusMetrics.allStatusLine(snapA)
+        }
+        row("☰  Falcon menu") { openPanel("menu", null) }
         row("🧽  Clear all app cache") {
             background("Clear cache") {
                 AppTools.clearAllCache(this)
@@ -545,7 +649,7 @@ class Bubble : Service() {
             try {
                 cacheDir.deleteRecursively()
                 externalCacheDir?.deleteRecursively()
-                Toast.makeText(this, "Host cache cleared", Toast.LENGTH_SHORT).show()
+                FalconTheme.toast(this, "Host cache cleared")
             } catch (t: Throwable) {
                 App.logThrowable("Bubble clear cache", t)
             }
@@ -557,8 +661,14 @@ class Bubble : Service() {
         row("—  All settings  —") {}
         val inList = setOf("Status", "Device info", "Crash log", "Record", "Kill all apps", "Clear all cache")
         for (title in Main.SETTINGS) if (title !in inList) row("⚙  $title") { openPanel("action", title) }
-        row("◈  Open GEO-Space home") {
+        row("◈  Open GEO-Space home (background — game keeps running)") {
+            // Background-first: options above run in place; this row only opens
+            // the host when the user explicitly asks. The running clone is NOT
+            // restarted or relaunched.
             startActivity(Intent(this, Main::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        row("◈  Keep working in background (close this menu)") {
+            dismissPanel()
         }
 
         val scroll = ScrollView(this).apply {
@@ -569,8 +679,7 @@ class Bubble : Service() {
             WindowManager.LayoutParams.WRAP_CONTENT,
             (resources.displayMetrics.heightPixels * 0.6).toInt(),
             type,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         ).apply {
@@ -595,12 +704,12 @@ class Bubble : Service() {
             val cameras = getSystemService(CAMERA_SERVICE) as CameraManager
             val id = cameras.cameraIdList.firstOrNull {
                 cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            } ?: return Toast.makeText(this, "No flashlight", Toast.LENGTH_SHORT).show()
+            } ?: run { FalconTheme.toast(this, "No flashlight"); return }
             cameras.setTorchMode(id, !torch)
             torch = !torch
         } catch (e: Exception) {
             App.log("flashlight: $e")
-            Toast.makeText(this, "Flashlight is in use", Toast.LENGTH_SHORT).show()
+            FalconTheme.toast(this, "Flashlight is in use")
         }
     }
 
@@ -627,7 +736,7 @@ class Bubble : Service() {
                 App.logThrowable("Bubble $name failed", t)
                 "$name failed"
             }
-            h.post { Toast.makeText(this, result, Toast.LENGTH_SHORT).show() }
+            h.post { FalconTheme.toast(this, result) }
         }.start()
     }
 
@@ -641,225 +750,7 @@ class Bubble : Service() {
     }
 
     
-    /** Floating game-control icon (vector) — always visible next to the main bubble when possible. */
-    private fun showGameControlChip() {
-        if (wm == null || gameChip != null) return
-        try {
-            val type = if (Build.VERSION.SDK_INT >= 26)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
-            val chip = ImageView(this).apply {
-                setImageResource(R.drawable.gamepad)
-                setPadding(22, 22, 22, 22)
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(0xee1a237e.toInt(), 0xee7c4dff.toInt())
-                ).apply {
-                    cornerRadius = 100f
-                    setStroke(3, NEON)
-                }
-                alpha = 0.95f
-                contentDescription = "Game controls"
-                setOnClickListener {
-                    if (padVisible) hidePad() else showPad()
-                }
-                setOnLongClickListener {
-                    // Open game tools quick menu
-                    Toast.makeText(
-                        this@Bubble,
-                        if (padVisible) "Gamepad ON — tap icon to hide" else "Gamepad OFF — tap icon to show",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    true
-                }
-            }
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                WindowManager.LayoutParams.WRAP_CONTENT,
-                type,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                PixelFormat.TRANSLUCENT
-            ).apply {
-                gravity = Gravity.TOP or Gravity.END
-                x = 16
-                y = 320
-            }
-            wm!!.addView(chip, params)
-            gameChip = chip
-            gameChipLp = params
-            App.log("Game control chip shown")
-        } catch (t: Throwable) {
-            App.logThrowable("showGameControlChip", t)
-        }
-    }
-
-    private fun hideGameControlChip() {
-        try {
-            gameChip?.let { wm?.removeView(it) }
-        } catch (_: Exception) {
-        }
-        gameChip = null
-        gameChipLp = null
-    }
-
-    /** PSP-like on-screen gamepad as small overlay clusters (does not block the whole screen). */
-    private fun showPad() {
-        if (wm == null || padLayer != null) return
-        try {
-            val type = if (Build.VERSION.SDK_INT >= 26)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
-            val dens = resources.displayMetrics.density
-            fun sz(v: Int) = (v * dens).toInt()
-            val root = FrameLayout(this)
-            // We only add the root as a tracking holder; actual visible pads are child overlays stored as tags
-            val overlays = ArrayList<View>()
-
-            fun makeBtn(label: String): TextView = TextView(this).apply {
-                text = label
-                textSize = 13f
-                gravity = Gravity.CENTER
-                setTextColor(0xffffffff.toInt())
-                setPadding(sz(6), sz(6), sz(6), sz(6))
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(0xcc0a1a3a.toInt())
-                    setStroke(3, NEON)
-                }
-                alpha = 0.9f
-                minWidth = sz(48)
-                minHeight = sz(48)
-                setOnTouchListener { v, e ->
-                    when (e.actionMasked) {
-                        MotionEvent.ACTION_DOWN -> {
-                            v.alpha = 1f
-                            true
-                        }
-                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                            v.alpha = 0.9f
-                            true
-                        }
-                        else -> false
-                    }
-                }
-            }
-
-            fun addCluster(gravity: Int, x: Int, y: Int, content: View) {
-                val params = WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    type,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                    PixelFormat.TRANSLUCENT
-                ).apply {
-                    this.gravity = gravity
-                    this.x = x
-                    this.y = y
-                }
-                wm!!.addView(content, params)
-                overlays.add(content)
-            }
-
-            // Left D-pad cluster
-            val left = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                addView(makeBtn("▲"), sz(52), sz(52))
-                addView(LinearLayout(this@Bubble).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    addView(makeBtn("◀"), sz(52), sz(52))
-                    addView(makeBtn("●"), sz(44), sz(44))
-                    addView(makeBtn("▶"), sz(52), sz(52))
-                })
-                addView(makeBtn("▼"), sz(52), sz(52))
-            }
-            addCluster(Gravity.BOTTOM or Gravity.START, sz(8), sz(24), left)
-
-            // Right face buttons
-            val right = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                addView(makeBtn("△"), sz(52), sz(52))
-                addView(LinearLayout(this@Bubble).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    addView(makeBtn("□"), sz(52), sz(52))
-                    addView(makeBtn("○"), sz(52), sz(52))
-                })
-                addView(makeBtn("✕"), sz(52), sz(52))
-            }
-            addCluster(Gravity.BOTTOM or Gravity.END, sz(8), sz(24), right)
-
-            // Top L / R / SEL / START
-            val top = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-                setPadding(sz(8), sz(4), sz(8), sz(4))
-                background = GradientDrawable().apply {
-                    cornerRadius = 40f
-                    setColor(0x66080808.toInt())
-                    setStroke(2, NEON)
-                }
-                addView(makeBtn("L"), sz(56), sz(40))
-                addView(makeBtn("SEL"), sz(56), sz(36))
-                addView(makeBtn("START"), sz(64), sz(36))
-                addView(makeBtn("R"), sz(56), sz(40))
-            }
-            addCluster(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, sz(48), top)
-
-            // Hide control
-            val hide = ImageView(this).apply {
-                setImageResource(R.drawable.gamectrl)
-                setPadding(sz(12), sz(12), sz(12), sz(12))
-                background = GradientDrawable().apply {
-                    cornerRadius = 100f
-                    setColor(0xee1a237e.toInt())
-                    setStroke(2, NEON)
-                }
-                setOnClickListener { hidePad() }
-            }
-            addCluster(Gravity.TOP or Gravity.START, sz(12), sz(48), hide)
-
-            // Store list of overlays on a holder view
-            root.tag = overlays
-            padLayer = root
-            padVisible = true
-            getSharedPreferences("s", 0).edit().putBoolean("pad", true).apply()
-            Toast.makeText(this, "Gamepad ON — L/R · D-pad · face buttons", Toast.LENGTH_SHORT).show()
-            App.log("Overlay gamepad clusters shown (${overlays.size})")
-        } catch (t: Throwable) {
-            App.logThrowable("showPad", t)
-            Toast.makeText(this, "Gamepad failed — enable Display over other apps", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun hidePad() {
-        try {
-            @Suppress("UNCHECKED_CAST")
-            val overlays = padLayer?.tag as? List<View>
-            overlays?.forEach { v ->
-                try { wm?.removeView(v) } catch (_: Exception) {}
-            }
-        } catch (_: Exception) {
-        }
-        padLayer = null
-        padVisible = false
-        getSharedPreferences("s", 0).edit().putBoolean("pad", false).apply()
-        try {
-            Toast.makeText(this, "Gamepad OFF", Toast.LENGTH_SHORT).show()
-        } catch (_: Exception) {
-        }
-    }
-
-
     override fun onDestroy() {
-        hidePad()
-        hideGameControlChip()
         hideStats()
         cancelAutoHide()
         dismissPanel()

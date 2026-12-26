@@ -14,14 +14,13 @@ import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
-import android.widget.Toast
 
 data class Installed(val info: ApplicationInfo, val label: String, val icon: Drawable)
 
 /** Installed-app list with a search bar on top; apps you installed are listed first. */
 object AppPicker {
     fun show(a: Activity, onDone: (List<Installed>) -> Unit) {
-        Toast.makeText(a, "Loading apps…", Toast.LENGTH_SHORT).show()
+        FalconTheme.toast(a, "Loading apps…")
         Thread {
             val pm = a.packageManager
             val all = pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
@@ -78,8 +77,8 @@ object AppPicker {
             addView(ListView(a).apply { this.adapter = adapter }, LinearLayout.LayoutParams(-1, 0, 1f))
             minimumHeight = (a.resources.displayMetrics.heightPixels * 0.65).toInt()
         }
-        AlertDialog.Builder(a).setTitle("Clone apps (${all.size})").setView(body)
+        FalconTheme.styleDialog(AlertDialog.Builder(a).setTitle("Clone apps (${all.size})").setView(body)
             .setPositiveButton("Clone selected") { _, _ -> onDone(all.filter { it.info.packageName in selected }) }
-            .setNegativeButton("Cancel", null).show()
+            .setNegativeButton("Cancel", null).show())
     }
 }

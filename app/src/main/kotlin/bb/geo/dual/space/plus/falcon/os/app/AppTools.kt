@@ -143,7 +143,15 @@ object AppTools {
         val apps = list()
         val procs = processes()
         val running = apps.map { it.pkg }.distinct().filter { pkg -> procs.any { matches(it, pkg) } }
+        // v3.36: auto-detect the running/launched app + correct live line.
+        val det = StatusMetrics.resolveApp()
+        val live = try {
+            val (snap, _) = StatusMetrics.snapshot(c, 0, det.pkg, det.label, det.uid, -1L, -1L)
+            StatusMetrics.allStatusLine(snap)
+        } catch (_: Throwable) { "live status n/a" }
         return "Engine: ${if (App.engineReady) "ready" else "not ready"}\n" +
+            "Detected app: ${det.label} (${det.pkg})${if (det.running) " • running" else " • not running"}\n" +
+            "Live: $live\n" +
             "Cloned apps: ${apps.size}\nRunning: ${running.size}\n" +
             "RAM: ${deviceRam(c)}\nStorage used: ${totalUsed(c) / 1048576} MB"
     }

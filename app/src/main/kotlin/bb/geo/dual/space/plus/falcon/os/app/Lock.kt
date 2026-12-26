@@ -86,14 +86,14 @@ object Lock {
 
     fun setup(a: Activity) {
         val e = field(a).apply { hint = "4+ characters (empty = off)" }
-        AlertDialog.Builder(a).setTitle("App lock").setView(e).setPositiveButton("Save") { _, _ ->
+        FalconTheme.styleDialog(AlertDialog.Builder(a).setTitle("App lock").setView(e).setPositiveButton("Save") { _, _ ->
             val s = e.text.toString()
             val m = when {
                 s.isEmpty() -> { sp(a).edit().clear().apply(); "App lock off" }
                 s.length < 4 -> "Too short, not changed"
                 else -> { sp(a).edit().putString("pin", hash(s)).apply(); unlocked = true; "App lock on" }
             }
-            Toast.makeText(a, m, Toast.LENGTH_SHORT).show()
-        }.setNegativeButton("Cancel", null).show()
+            FalconTheme.toast(a, m)
+        }.setNegativeButton("Cancel", null).show())
     }
 }

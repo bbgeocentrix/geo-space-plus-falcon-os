@@ -3,7 +3,6 @@ package bb.geo.dual.space.plus.falcon.os.app
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -34,8 +33,8 @@ object ShareBridge {
     fun shareOut(c: Context, file: File) {
         try {
             val uri = try {
-                // Prefer FileProvider if configured; fallback file://
-                Uri.fromFile(file)
+                androidx.core.content.FileProvider.getUriForFile(
+                    c, "bb.geo.dual.space.plus.falcon.os.app.fileprovider", file)
             } catch (_: Throwable) {
                 Uri.fromFile(file)
             }
@@ -46,7 +45,37 @@ object ShareBridge {
             }
             c.startActivity(Intent.createChooser(i, "Share from Falcon OS").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (t: Throwable) {
-            Toast.makeText(c, t.message ?: "Share failed", Toast.LENGTH_SHORT).show()
+            FalconTheme.toast(c, t.message ?: "Share failed")
+        }
+    }
+
+    /** Copy a file into GEO-Space/Download/ + Downloads/ (clone download folder, v3.34). */
+    fun exportToGeoDownloads(c: Context, file: File): File? {
+        return try {
+            Store.prepare(c)
+            val dest = File(Store.downloadDir(c), file.name)
+            FileInputStream(file).use { i -> FileOutputStream(dest).use { o -> i.copyTo(o, 65536) } }
+            try { file.copyTo(File(Store.downloadsDir(c), file.name), overwrite = true) } catch (_: Throwable) {}
+            dest
+        } catch (t: Throwable) {
+            App.logThrowable("exportToGeoDownloads", t)
+            null
+        }
+    }
+
+    /** Copy a primary/content URI into GEO-Space/Download/ (clone downloads). */
+    fun importToDownloads(c: Context, uri: Uri, name: String? = null): File? {
+        return try {
+            val n = name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "download_${System.currentTimeMillis()}"
+            val dest = File(Store.downloadDir(c), n)
+            c.contentResolver.openInputStream(uri)?.use { inp ->
+                FileOutputStream(dest).use { out -> inp.copyTo(out, 65536) }
+            } ?: return null
+            try { dest.copyTo(File(Store.downloadsDir(c), n), overwrite = true) } catch (_: Throwable) {}
+            dest
+        } catch (t: Throwable) {
+            App.logThrowable("ShareBridge.importToDownloads", t)
+            null
         }
     }
 
@@ -56,7 +85,7 @@ object ShareBridge {
             val dl = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)
             if (!dl.exists()) dl.mkdirs()
             val dest = File(dl, file.name)
-            FileInputStream(file).use { i -> FileOutputStream(dest).use { o -> i.copyTo(o) } }
+            FileInputStream(file).use { i -> FileOutputStream(dest).use { o -> i.copyTo(o, 65536) } }
             dest
         } catch (t: Throwable) {
             App.logThrowable("exportToPrimaryDownloads", t)

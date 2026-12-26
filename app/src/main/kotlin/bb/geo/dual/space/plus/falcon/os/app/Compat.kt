@@ -65,11 +65,30 @@ object Compat {
         return buildString {
             appendLine("Phone: Android API ${Build.VERSION.SDK_INT}, ${Build.SUPPORTED_ABIS.joinToString()}")
             appendLine("Memory page: ${page / 1024} KB")
+            appendLine("WebView on this phone: ${webViewProvider(c)}")
             appendLine("App CPU libraries: ${if (abis.isEmpty()) "none found" else abis.joinToString()}")
             a.info.sourceDir?.let { p -> tooNew(c, p)?.let { appendLine(it) } }
             if (page > 4096 && small > 0) appendLine("$small libraries are not 16 KB aligned. This app may crash on this phone.")
             if (unread > 0) appendLine("$unread APK file(s) could not be read.")
         }
+    }
+
+    /** WebView provider actually installed on this phone (v3.28). */
+    fun webViewProvider(c: Context): String {
+        val known = listOf(
+            "com.google.android.webview", "com.android.webview",
+            "com.samsung.android.webview", "com.huawei.webview",
+            "com.oneplus.webview", "com.google.android.webview.beta",
+            "com.google.android.webview.dev", "com.google.android.webview.canary"
+        )
+        for (pkg in known) {
+            try {
+                val info = c.packageManager.getPackageInfo(pkg, 0)
+                val v = info.versionName ?: "?"
+                return "$pkg $v"
+            } catch (_: Throwable) {}
+        }
+        return "none found — WebView apps cannot load pages on this phone"
     }
 
     /** Clones whose phone copy is newer, or whose source APK has moved. */

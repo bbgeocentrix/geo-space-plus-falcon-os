@@ -118,7 +118,7 @@ class Recorder : Service() {
                 App.logThrowable("Screenshot failed", t)
             }
             reader.close()
-            android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
+            FalconTheme.toast(this, message)
             stopSelf()
         }, 900)
     }

@@ -4,17 +4,17 @@ import android.content.Context
 import android.content.SharedPreferences
 import top.niunaijun.blackbox.BlackBoxCore
 
-/** Launch modes of the bundled NewBlackbox engine. */
+/** Launch modes of the bundled Falcon OS engine. */
 object Engines {
 
     /** Launch modes available for every cloned app (long-press → Engine / launch mode). */
     val MODES = arrayOf(
-        "NewBlackbox: Standard",
-        "NewBlackbox: Clean start (stop the app first)",
-        "NewBlackbox: Refresh from phone, then start",
-        "NewBlackbox: Force stop + clear cache, then start",
-        "NewBlackbox: Cold start (stop all clones of this package)",
-        "NewBlackbox: Low-RAM start (stop all other clones first)"
+        "Falcon OS: Standard",
+        "Falcon OS: Clean start (stop the app first)",
+        "Falcon OS: Refresh from phone, then start",
+        "Falcon OS: Force stop + clear cache, then start",
+        "Falcon OS: Cold start (stop all clones of this package)",
+        "Falcon OS: Low-RAM start (stop all other clones first)"
     )
 
     fun mode(sp: SharedPreferences, key: String) =
@@ -22,6 +22,13 @@ object Engines {
 
     /** Runs off the UI thread, before the app is launched. App data is kept unless mode clears cache. */
     fun prepare(c: Context, a: VApp, mode: Int) {
+        // v3.26: a failing prepare step must never block the launch itself.
+        try { prepareInner(c, a, mode) } catch (t: Throwable) {
+            App.logThrowable("Engines.prepare ${a.pkg} mode=$mode", t)
+        }
+    }
+
+    private fun prepareInner(c: Context, a: VApp, mode: Int) {
         when (mode) {
             1 -> BlackBoxCore.get().stopPackage(a.pkg, a.userId)
             2 -> {
@@ -32,6 +39,8 @@ object Engines {
                     if (!r.success) App.log("Refresh failed for ${a.pkg}: ${r.msg}")
                 } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
                     App.log("${a.pkg} is not installed on the phone; starting the imported copy")
+                } catch (t: Throwable) {
+                    App.logThrowable("Refresh from phone failed: ${a.pkg}", t)
                 }
             }
             3 -> {
