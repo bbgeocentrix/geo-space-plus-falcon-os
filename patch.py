@@ -218,3 +218,519 @@ swap(abi, 'return mLibs.contains("arm64-v8a");', 'return mLibs.contains(android.
 swap(abi, 'return mLibs.contains("armeabi") || mLibs.contains("armeabi-v7a");',
      'return mLibs.contains(android.os.Build.CPU_ABI)\n                || (android.os.Build.CPU_ABI.startsWith("armeabi") && mLibs.contains("armeabi"));')
 print("patched OK (arm64-v8a, armeabi-v7a, x86, x86_64; multi-split enabled)")
+
+# --- v3.25.0: Falcon OS runtime hooks ---
+# 9) Attach the PSP gamepad + status overlay to every cloned activity.
+#    AppInstrumentation.checkActivity() runs before onCreate, when the
+#    activity window exists. Reflection keeps this safe if GameTools is absent.
+appinst = J/"fake/delegate/AppInstrumentation.java"
+ai = appinst.read_text()
+anchor9 = "        ActivityManagerCompat.setActivityOrientation(activity, info.screenOrientation);\n"
+assert anchor9 in ai, "AppInstrumentation anchor missing"
+hook9 = anchor9 + """        // GEO-Space v3.25: PSP gamepad + status overlay for this clone.
+        try {
+            Class<?> gt = Class.forName("bb.geo.dual.space.plus.falcon.os.app.GameTools");
+            gt.getMethod("attach", android.app.Activity.class, String.class)
+              .invoke(null, activity, activity.getPackageName());
+        } catch (Throwable ignore) {}
+"""
+appinst.write_text(ai.replace(anchor9, hook9, 1))
+assert "GameTools" in appinst.read_text()
+
+# 10) External data root -> GEO-Space/Android/data (host-side redirect).
+#     BEnvironment.getExternalDataDir() is the single funnel the engine uses
+#     for cloned external storage; point it at the GEO-Space primary folder
+#     when that folder is writable, otherwise keep the engine default.
+benv = J/"core/env/BEnvironment.java"
+bs = benv.read_text()
+old10 = """    public static File getExternalDataDir(String packageName, int userId) {
+        return new File(getExternalUserDir(userId), String.format(Locale.CHINA, "Android/data/%s", packageName));
+    }"""
+assert old10 in bs, "BEnvironment.getExternalDataDir anchor missing"
+new10 = """    public static File getExternalDataDir(String packageName, int userId) {
+        // GEO-Space v3.25.1: primary folder is /storage/emulated/0/GEO-Space/.
+        // Cloned external data lives under GEO-Space/Android/data/<pkg>/.
+        // Decision is computed ONCE and cached: this funnel is called during
+        // every clone launch, so it must never do disk I/O (mkdirs/probe file)
+        // on the calling thread — that stalled launches on Android 14/15.
+        // Only redirect when the GEO-Space root already exists and is writable
+        // (created by Store.prepare on first launch); otherwise engine default.
+        // v3.35: if the first check ran before GEO-Space existed, recheck
+        // (cheap stat only) so the redirect starts working without a restart.
+        if (!geoExternalDataOk) {
+            try {
+                File r = new File(android.os.Environment.getExternalStorageDirectory(), "GEO-Space/Android/data");
+                if (r.isDirectory() && r.canWrite()) geoExternalDataOk = true;
+            } catch (Throwable ignore) {}
+        }
+        if (geoExternalDataOk) {
+            return new File(geoExternalDataRoot, packageName);
+        }
+        return new File(getExternalUserDir(userId), String.format(Locale.CHINA, "Android/data/%s", packageName));
+    }
+
+    private static volatile boolean geoExternalDataOk;
+    private static final File geoExternalDataRoot;
+    static {
+        boolean ok = false;
+        File root = null;
+        try {
+            root = new File(android.os.Environment.getExternalStorageDirectory(), "GEO-Space/Android/data");
+            ok = root.isDirectory() && root.canWrite();
+        } catch (Throwable ignore) {}
+        geoExternalDataOk = ok;
+        geoExternalDataRoot = root;
+    }"""
+benv.write_text(bs.replace(old10, new10, 1))
+assert "GEO-Space/Android/data" in benv.read_text()
+
+# 11) No Google Play Services dependency (v3.25.2).
+#     The host app has NO play-services/firebase dependency and Falcon OS
+#     notifications use the platform NotificationManager only. The engine's
+#     GMS helpers must therefore never auto-install Google apps/services
+#     into the virtual space or report GMS support: disable installGms and
+#     force isSupportGms/isInstallGms to false. Clones that truly need GMS
+#     can still be imported manually by the user as ordinary APKs.
+core11 = J/"BlackBoxCore.java"
+cs11 = core11.read_text()
+old11a = """    public boolean isSupportGms() {
+        return GmsCore.isSupportGms();
+    }"""
+new11a = """    public boolean isSupportGms() {
+        // GEO-Space v3.25.2: no Play Services dependency by design.
+        return false;
+    }"""
+assert old11a in cs11, "BlackBoxCore.isSupportGms anchor missing"
+cs11 = cs11.replace(old11a, new11a, 1)
+old11b = """    public InstallResult installGms(int userId) {
+        return GmsCore.installGApps(userId);
+    }"""
+new11b = """    public InstallResult installGms(int userId) {
+        // GEO-Space v3.25.2: never auto-install Google apps/services.
+        // Falcon OS notifications use the platform NotificationManager,
+        // so clones and the host work with or without GMS installed.
+        return new InstallResult();
+    }"""
+assert old11b in cs11, "BlackBoxCore.installGms anchor missing"
+cs11 = cs11.replace(old11b, new11b, 1)
+core11.write_text(cs11)
+assert "no Play Services dependency" in core11.read_text()
+print("v3.25.2 hooks OK (GameTools attach + cached GEO-Space external data + no-GMS)")
+
+# 12) Clone notifications: real-time + master switch (v3.27).
+#     BNotificationManagerService forwards clone notifications live via the
+#     host NotificationManager. Gate them on the host "notif_on" pref so
+#     Menu -> Notifications OFF stops everything instantly, and never post
+#     on Android 13+ without POST_NOTIFICATIONS (which silently drops the
+#     post and can surface system prompts). No Play Services involved.
+notif12 = J/"core/system/notification/BNotificationManagerService.java"
+ns12 = notif12.read_text()
+old12 = """    public void enqueueNotificationWithTag(int id, String tag, Notification notification, int userId) {
+        ProcessRecord processByPid = BProcessManagerService.get().findProcessByPid(Binder.getCallingPid());
+        if (processByPid == null)
+            return;"""
+new12 = """    public void enqueueNotificationWithTag(int id, String tag, Notification notification, int userId) {
+        // GEO-Space v3.27: Falcon OS master notification switch.
+        try {
+            android.content.Context geoCtx = BlackBoxCore.getContext();
+            if (geoCtx != null && !geoCtx.getSharedPreferences("s", 0).getBoolean("notif_on", true)) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 33 && geoCtx != null
+                    && geoCtx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+        } catch (Throwable ignore) {}
+        ProcessRecord processByPid = BProcessManagerService.get().findProcessByPid(Binder.getCallingPid());
+        if (processByPid == null)
+            return;"""
+assert old12 in ns12, "BNotificationManagerService.enqueue anchor missing"
+ns12 = ns12.replace(old12, new12, 1)
+notif12.write_text(ns12)
+assert "notif_on" in notif12.read_text()
+
+# 13) WebView data-directory suffix fix (v3.27) — Facebook Lite & friends.
+#     The engine used suffix "userId:pkg:process" containing ':' characters.
+#     On many devices that creates an invalid/empty WebView data dir, so
+#     WebView-heavy clones (Facebook Lite, Messenger Lite, news/social apps)
+#     show a black screen or crash on start. Sanitize ':' -> '_' and guard
+#     the call so a WebView failure can never kill the clone process.
+athread13 = J/"app/BActivityThread.java"
+as13 = athread13.read_text()
+old13 = """        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WebView.setDataDirectorySuffix(getUserId() + ":" + packageName + ":" + processName);
+        }"""
+new13 = """        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                WebView.setDataDirectorySuffix((getUserId() + ":" + packageName + ":" + processName).replace(":", "_"));
+            } catch (Throwable ignore) {}
+        }"""
+assert old13 in as13, "BActivityThread WebView suffix anchor missing"
+as13 = as13.replace(old13, new13, 1)
+athread13.write_text(as13)
+assert 'replace(":", "_")' in athread13.read_text()
+print("v3.27 hooks OK (clone notification switch + WebView suffix fix)")
+
+
+# 14) WebView provider visibility (v3.28) — Facebook Lite & friends.
+#     Root cause of "not working" for WebView-heavy clones: the engine's two
+#     WebView proxies (IWebViewUpdateServiceProxy, WebViewFactoryProxy) were
+#     NEVER registered in HookManager, both getWho() return null, and their
+#     fallbacks hand callers empty/null provider data. Worse, AppSystemEnv's
+#     open-package list is missing Samsung/OnePlus WebView providers, so on
+#     those phones the virtual PackageManager hides the phone's only WebView
+#     provider and every WebView clone fails to start its web engine.
+#     Fix, smallest safe set:
+#       a) Add every known WebView provider package to AppSystemEnv so the
+#          virtual PM delegates them to the REAL phone PackageManager.
+#       b) Register IWebViewUpdateServiceProxy as a BinderInvocationStub on
+#          the real "webviewupdate" service; fallbacks return the phone's
+#          real provider (first installed known package) instead of empty.
+#       c) WebViewFactoryProxy fallbacks: resolve the installed provider
+#          package instead of hard-coding com.google.android.webview.
+#     All lookups are guarded; a failure returns the previous safe value.
+wv14 = J/"fake/service/IWebViewUpdateServiceProxy.java"
+wv14s = wv14.read_text()
+old14a = """import android.content.pm.PackageInfo;
+
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+"""
+new14a = """import android.content.pm.PackageInfo;
+import android.os.IBinder;
+
+import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
+
+import black.android.os.BRServiceManager;
+import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.fake.hook.BinderInvocationStub;
+"""
+assert old14a in wv14s, "IWebViewUpdateServiceProxy imports anchor missing"
+wv14s = wv14s.replace(old14a, new14a, 1)
+old14b = """public class IWebViewUpdateServiceProxy extends ClassInvocationStub {
+    public static final String TAG = "IWebViewUpdateServiceProxy";
+
+    public IWebViewUpdateServiceProxy() {
+        super();
+    }
+
+    @Override
+    protected Object getWho() {
+        return null; 
+    }
+
+    @Override
+    protected void inject(Object baseInvocation, Object proxyInvocation) {
+        
+    }
+"""
+new14b = """public class IWebViewUpdateServiceProxy extends BinderInvocationStub {
+    public static final String TAG = "IWebViewUpdateServiceProxy";
+
+    private static final String[] KNOWN_WEBVIEW_PACKAGES = {
+            "com.google.android.webview",
+            "com.android.webview",
+            "com.samsung.android.webview",
+            "com.huawei.webview",
+            "com.oneplus.webview",
+            "com.google.android.webview.beta",
+            "com.google.android.webview.dev",
+            "com.google.android.webview.canary"
+    };
+
+    public IWebViewUpdateServiceProxy() {
+        super(BRServiceManager.get().getService("webviewupdate"));
+    }
+
+    /** GEO-Space v3.28: first WebView provider actually installed on this phone. */
+    static PackageInfo findInstalledWebViewPackage() {
+        try {
+            android.content.Context ctx = BlackBoxCore.getContext();
+            if (ctx == null) return null;
+            for (String kp : KNOWN_WEBVIEW_PACKAGES) {
+                try {
+                    PackageInfo info = ctx.getPackageManager().getPackageInfo(kp, 0);
+                    if (info != null) return info;
+                } catch (Throwable ignore) {}
+            }
+        } catch (Throwable ignore) {}
+        return null;
+    }
+
+    @Override
+    protected Object getWho() {
+        try {
+            IBinder binder = BRServiceManager.get().getService("webviewupdate");
+            if (binder == null) return null;
+            Class<?> stubClass = Class.forName("android.webkit.IWebViewUpdateService$Stub");
+            Method asInterface = stubClass.getMethod("asInterface", IBinder.class);
+            return asInterface.invoke(null, binder);
+        } catch (Throwable t) {
+            Slog.w(TAG, "WebViewUpdateService: cannot reach real service", t);
+            return null;
+        }
+    }
+
+    @Override
+    protected void inject(Object baseInvocation, Object proxyInvocation) {
+        replaceSystemService("webviewupdate");
+    }
+"""
+assert old14b in wv14s, "IWebViewUpdateServiceProxy class anchor missing"
+wv14s = wv14s.replace(old14b, new14b, 1)
+old14c = """            Slog.d(TAG, "WebViewUpdateService: Returning null to use system default");
+            return null;"""
+new14c = """            // GEO-Space v3.28: hand back the phone's real WebView provider
+            // instead of null, which left clones with no web engine at all.
+            PackageInfo installed14 = findInstalledWebViewPackage();
+            if (installed14 != null) return installed14.packageName;
+            Slog.d(TAG, "WebViewUpdateService: Returning null to use system default");
+            return null;"""
+assert old14c in wv14s, "GetCurrentWebViewPackage fallback anchor missing"
+wv14s = wv14s.replace(old14c, new14c, 1)
+old14d = """            Slog.d(TAG, "WebViewUpdateService: Returning empty array to prevent conflicts");
+            return new PackageInfo[0];"""
+new14d = """            // GEO-Space v3.28: never return an empty provider list.
+            PackageInfo installed14 = findInstalledWebViewPackage();
+            if (installed14 != null) return new PackageInfo[]{installed14};
+            return new PackageInfo[0];"""
+assert old14d in wv14s, "GetValidWebViewPackages fallback anchor missing"
+wv14s = wv14s.replace(old14d, new14d, 1)
+old14e = """            return new ArrayList<>();
+        }
+    }
+
+    
+    @ProxyMethod("getWebViewProviderInfo")"""
+new14e = """            // GEO-Space v3.28: include the phone's real WebView provider.
+            List<PackageInfo> list14 = new ArrayList<>();
+            PackageInfo installed14 = findInstalledWebViewPackage();
+            if (installed14 != null) list14.add(installed14);
+            return list14;
+        }
+    }
+
+
+    @ProxyMethod("getWebViewProviderInfo")"""
+assert old14e in wv14s, "GetWebViewPackages fallback anchor missing"
+wv14s = wv14s.replace(old14e, new14e, 1)
+wv14.write_text(wv14s)
+assert "findInstalledWebViewPackage" in wv14.read_text()
+
+# 14b) WebViewFactoryProxy: installed-provider fallbacks (v3.28).
+fac14 = J/"fake/service/WebViewFactoryProxy.java"
+fs14 = fac14.read_text()
+old14f = """            String defaultPackage = "com.google.android.webview";
+            Slog.d(TAG, "WebViewFactory: Returning default WebView package: " + defaultPackage);
+            return defaultPackage;"""
+new14f = """            String defaultPackage = "com.google.android.webview";
+            try {
+                PackageInfo installed14 = IWebViewUpdateServiceProxy.findInstalledWebViewPackage();
+                if (installed14 != null) defaultPackage = installed14.packageName;
+            } catch (Throwable ignore) {}
+            Slog.d(TAG, "WebViewFactory: Returning default WebView package: " + defaultPackage);
+            return defaultPackage;"""
+assert fs14.count(old14f) == 2, "WebViewFactoryProxy defaultPackage anchors missing"
+fs14 = fs14.replace(old14f, new14f)
+old14g = """            Slog.d(TAG, "WebViewFactory: Returning null to use system default");
+            return null;
+        }
+    }
+
+    
+    @ProxyMethod("isWebViewSupported")"""
+new14g = """            // GEO-Space v3.28: return the phone's real provider package info.
+            try {
+                PackageInfo installed14 = IWebViewUpdateServiceProxy.findInstalledWebViewPackage();
+                if (installed14 != null) {
+                    Slog.d(TAG, "WebViewFactory: Returning installed provider " + installed14.packageName);
+                    return installed14;
+                }
+            } catch (Throwable ignore) {}
+            Slog.d(TAG, "WebViewFactory: Returning null to use system default");
+            return null;
+        }
+    }
+
+
+    @ProxyMethod("isWebViewSupported")"""
+assert old14g in fs14, "WebViewFactoryProxy getWebViewProviderInfo fallback anchor missing"
+fs14 = fs14.replace(old14g, new14g, 1)
+old14h = """            Slog.d(TAG, "WebViewFactory: Returning null to use system default");
+            return null;
+        }
+    }
+
+    
+    @ProxyMethod("getWebViewProviderClass")"""
+new14h = """            // GEO-Space v3.28: return the phone's real provider package info.
+            try {
+                PackageInfo installed14 = IWebViewUpdateServiceProxy.findInstalledWebViewPackage();
+                if (installed14 != null) {
+                    Slog.d(TAG, "WebViewFactory: Returning installed provider " + installed14.packageName);
+                    return installed14;
+                }
+            } catch (Throwable ignore) {}
+            Slog.d(TAG, "WebViewFactory: Returning null to use system default");
+            return null;
+        }
+    }
+
+
+    @ProxyMethod("getWebViewProviderClass")"""
+assert old14h in fs14, "WebViewFactoryProxy getWebViewProviderPackageInfo fallback anchor missing"
+fs14 = fs14.replace(old14h, new14h, 1)
+fac14.write_text(fs14)
+assert "findInstalledWebViewPackage" in fac14.read_text()
+
+# 14c) AppSystemEnv: delegate ALL WebView providers to the real phone PM.
+env14 = J/"core/env/AppSystemEnv.java"
+es14 = env14.read_text()
+old14i = """        sSystemPackages.add("com.huawei.webview");
+"""
+new14i = """        sSystemPackages.add("com.huawei.webview");
+        // GEO-Space v3.28: every known WebView provider must stay visible to
+        // clones via the real phone PackageManager (Samsung/OnePlus were
+        // missing, black-screening WebView apps on those phones).
+        sSystemPackages.add("com.samsung.android.webview");
+        sSystemPackages.add("com.oneplus.webview");
+"""
+assert old14i in es14, "AppSystemEnv webview anchor missing"
+es14 = es14.replace(old14i, new14i, 1)
+env14.write_text(es14)
+assert "com.samsung.android.webview" in env14.read_text()
+
+# 14d) HookManager: actually register the WebView update-service proxy.
+hook14 = J/"fake/hook/HookManager.java"
+hs14 = hook14.read_text()
+old14j = """import top.niunaijun.blackbox.fake.service.IWifiScannerProxy;"""
+new14j = """import top.niunaijun.blackbox.fake.service.IWifiScannerProxy;
+import top.niunaijun.blackbox.fake.service.IWebViewUpdateServiceProxy;"""
+assert old14j in hs14, "HookManager import anchor missing"
+hs14 = hs14.replace(old14j, new14j, 1)
+old14k = """            addInjector(new IWifiScannerProxy());"""
+new14k = """            addInjector(new IWifiScannerProxy());
+            addInjector(new IWebViewUpdateServiceProxy());"""
+assert old14k in hs14, "HookManager registration anchor missing"
+hs14 = hs14.replace(old14k, new14k, 1)
+hook14.write_text(hs14)
+assert "new IWebViewUpdateServiceProxy()" in hook14.read_text()
+print("v3.28 hooks OK (real WebView provider for clones)")
+
+# 15) OBB + media roots -> GEO-Space/Android/{obb,media} (v3.34).
+#     getExternalObbDir is the engine funnel for cloned OBB storage; point
+#     it at GEO-Space/Android/obb/<pkg> when that folder is writable
+#     (Store.prepare creates it), otherwise keep the engine default.
+#     No getExternalMediaDir exists in this engine revision, so add one
+#     next to getExternalDataDir for host-side media sync helpers.
+benv15 = J/"core/env/BEnvironment.java"
+bs15 = benv15.read_text()
+old15 = """    public static File getExternalObbDir(String packageName, int userId) {
+        return new File(getExternalUserDir(userId), String.format(Locale.CHINA, "Android/obb/%s", packageName));
+    }"""
+new15 = """    public static File getExternalObbDir(String packageName, int userId) {
+        // GEO-Space v3.34: cloned OBB lives under GEO-Space/Android/obb/<pkg>/.
+        // v3.35: recheck cheaply if the first probe ran before GEO-Space existed.
+        if (!geoExternalObbOk) {
+            try {
+                File r = new File(android.os.Environment.getExternalStorageDirectory(), "GEO-Space/Android/obb");
+                if (r.isDirectory() && r.canWrite()) geoExternalObbOk = true;
+            } catch (Throwable ignore) {}
+        }
+        if (geoExternalObbOk) {
+            return new File(geoExternalObbRoot, packageName);
+        }
+        return new File(getExternalUserDir(userId), String.format(Locale.CHINA, "Android/obb/%s", packageName));
+    }
+
+    private static volatile boolean geoExternalObbOk;
+    private static final File geoExternalObbRoot;
+    static {
+        boolean ok = false;
+        File root = null;
+        try {
+            root = new File(android.os.Environment.getExternalStorageDirectory(), "GEO-Space/Android/obb");
+            ok = root.isDirectory() && root.canWrite();
+        } catch (Throwable ignore) {}
+        geoExternalObbOk = ok;
+        geoExternalObbRoot = root;
+    }
+
+    /** GEO-Space v3.34: cloned media root GEO-Space/Android/media/<pkg>/. */
+    public static File getExternalMediaDir(String packageName, int userId) {
+        try {
+            File root = new File(android.os.Environment.getExternalStorageDirectory(), "GEO-Space/Android/media");
+            if (root.isDirectory() && root.canWrite()) {
+                return new File(root, packageName);
+            }
+        } catch (Throwable ignore) {}
+        return new File(getExternalUserDir(userId), String.format(Locale.CHINA, "Android/media/%s", packageName));
+    }"""
+assert old15 in bs15, "BEnvironment.getExternalObbDir anchor missing"
+bs15 = bs15.replace(old15, new15, 1)
+benv15.write_text(bs15)
+assert "GEO-Space/Android/obb" in benv15.read_text()
+assert "getExternalMediaDir" in benv15.read_text()
+print("v3.34 hooks OK (GEO-Space OBB + media roots)")
+
+# 16) Per-clone custom DPI (v3.41) + host notification auto-remove on clone close.
+#     Main writes <pkg>.dpi (plain number) into the host filesDir/geo-space
+#     before launch. AppInstrumentation.checkActivity() runs before
+#     callActivityOnCreate, so scale the clone Activity Resources
+#     Configuration there (densityDpi + scaledDensity + density). Host
+#     display is untouched; no file = phone default, zero behavior change.
+#     Also: when a clone process dies, cancel the host Falcon notification
+#     tracked for that package (Notify.cloneEvent), in addition to the
+#     engine's own deletePackageNotification() which already runs there.
+appinst16 = J/"fake/delegate/AppInstrumentation.java"
+ai16 = appinst16.read_text()
+anchor16 = "        ActivityManagerCompat.setActivityOrientation(activity, info.screenOrientation);\n"
+assert anchor16 in ai16, "AppInstrumentation DPI anchor missing"
+hook16 = anchor16 + """        // GEO-Space v3.41: per-clone DPI from <pkg>.dpi written by Main.
+        try {
+            java.io.File dpiFile = new java.io.File(
+                new java.io.File(activity.getApplicationContext().getFilesDir(), "geo-space"),
+                activity.getPackageName() + ".dpi");
+            if (dpiFile.isFile()) {
+                String dpiText = new String(java.nio.file.Files.readAllBytes(dpiFile.toPath())).trim();
+                int dpiVal = Integer.parseInt(dpiText);
+                if (dpiVal >= 120 && dpiVal <= 640) {
+                    android.content.res.Configuration cfg = new android.content.res.Configuration(
+                        activity.getResources().getConfiguration());
+                    float scale = dpiVal / (float) android.util.DisplayMetrics.DENSITY_DEFAULT;
+                    cfg.densityDpi = dpiVal;
+                    android.util.DisplayMetrics dm = activity.getResources().getDisplayMetrics();
+                    dm.densityDpi = dpiVal;
+                    dm.density = scale;
+                    dm.scaledDensity = scale;
+                    activity.getResources().updateConfiguration(cfg, dm);
+                }
+            }
+        } catch (Throwable ignore) {}
+"""
+ai16 = ai16.replace(anchor16, hook16, 1)
+# v3.41 comment refresh: pad is gone, only the status overlay remains.
+ai16 = ai16.replace("// GEO-Space v3.25: PSP gamepad + status overlay for this clone.",
+                    "// GEO-Space v3.41: status overlay for this clone (gamepad removed).")
+appinst16.write_text(ai16)
+assert ".dpi" in appinst16.read_text() and "densityDpi" in appinst16.read_text()
+
+proc16 = J/"core/system/BProcessManagerService.java"
+ps16 = proc16.read_text()
+old16 = "            BNotificationManagerService.get().deletePackageNotification(record.getPackageName(), record.userId);"
+assert old16 in ps16, "onProcessDie notification anchor missing"
+new16 = old16 + """
+            // GEO-Space v3.41: also remove the host Falcon notification
+            // posted for this clone (Notify.cloneEvent) when it closes.
+            try {
+                Class<?> notifyCls = Class.forName("bb.geo.dual.space.plus.falcon.os.app.Notify");
+                notifyCls.getMethod("cancelForPackage", android.content.Context.class, String.class)
+                    .invoke(null, BlackBoxCore.getContext(), record.getPackageName());
+            } catch (Throwable ignore) {}"""
+ps16 = ps16.replace(old16, new16, 1)
+proc16.write_text(ps16)
+assert "cancelForPackage" in proc16.read_text()
+print("v3.41 hooks OK (per-clone DPI + host notification auto-remove on clone close)")

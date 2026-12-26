@@ -1,0 +1,301 @@
+GEO-Space + Falcon OS v3.25.0 (38) — 2026-12-26
+Company: GEOCENTRIX-LK • Owner: BIG BOSS
+Package: bb.geo.dual.space.plus.falcon.os.app
+
+CRITICAL FIX
+- App.kt was empty in v3.24.0 and the project could not compile. Restored the
+  full Application class (engine attach, logs, App.dir, engine flags).
+
+NEW / UPDATED
+- PSP gamepad (full rewrite from game-pad.txt + sent reference image):
+  L/R, L2/R2, D-pad diamond, left analog (+optional right analog),
+  triangle/circle/cross/square, SELECT/START/PS, pause, fast-forward,
+  Custom 1-10. Glass/royal/neon theme, SVG icons only.
+  Settings per game: opacity 0-100, size 60-160%, 3 styles, auto-hide,
+  haptic, sticky D-pad, diagonal on/off, auto-centering analog,
+  keep-first-pressed, gesture mapping, rapid fire, analog limiter,
+  AxisSwap. Edit-layout mode: drag=move, long-press=size, tap=show/hide,
+  Reset=default. Positions saved per game.
+- Status overlay (auto on game open, bottom): FPS, download/upload KB/s (1s),
+  ping ms, CPU %/temp, GPU load/temp, RAM %, battery temp, power use,
+  launched-app KB/s + all used data, app name. 2-4 lines. Drag to move
+  (saved), tap = full black, tap outside = mid-transparent (25%),
+  side-snap text fix. Settings page customises lines/opacity/gamepad.
+- Home lock-row under the app grid: Shared Folder | Hides (count) |
+  Private Storage — locked entries open behind the app/device lock.
+- Long-press menu: App hide/show + Engine/launch mode (already present,
+  verified; hide list is password-protected).
+- Floating button: panel options now run in the background without
+  restarting/relaunching the running clone; status overlay is draggable.
+- Clone notifications only: Falcon OS title + app name + icon + details
+  (launch notice removed as a generic ping, replaced by runtime notice).
+- Share bridge: SEND/SEND_MULTIPLE into GEO-Space — APK bundles import to
+  Falcon OS, other files go to Shared Folder. FileProvider share-out.
+- GEO-Space primary folders created on first launch (Store.prepare):
+  Android/data, Android/obb, Apps/APK|APKS|XAPK|APKM|IPA|EXE|ISO,
+  Downloads (+Imported), Shared, Private, Hides, Modules, Cache.
+  Engine external data redirects to GEO-Space/Android/data when writable.
+- Permissions: POST_NOTIFICATIONS + PACKAGE_USAGE_STATS already declared;
+  added VIBRATE (gamepad haptics).
+- Add-on modules (Winlator EXE/IPA, Vectras VM ISO, Shizuku/wireless debug)
+  staged in GEO-Space folders; detected/launched when installed.
+
+NOT bundled (honest limits): Winlator/Vectras binaries are not embedded —
+install the add-on APK and GEO-Space stages files for it. Root/Shizuku
+flags only affect Falcon OS clones, never the primary device apps.
+
+BUILD VERIFICATION (v3.25.0, local build 2026-12-26)
+- Engine: ALEX5402/NewBlackbox pinned 89b59836c66f173756a4ae258cf379a957649820,
+  patch.py applied clean (multi-split + GameTools attach + GEO-Space data redirect).
+- :app:compileReleaseKotlin + :Bcore:compileReleaseJavaWithJavac: PASS
+  (fixed 4 PadView.kt errors: scaleF val, bSizeMul lambda param, Long pointerId, drawRect Paint).
+- :app:assembleRelease: BUILD SUCCESSFUL — exactly 1 universal APK (5.3 MB).
+- ABIs in APK: lib/arm64-v8a/libblackbox.so, lib/armeabi-v7a/libblackbox.so,
+  lib/x86/libblackbox.so, lib/x86_64/libblackbox.so — all present.
+- tools/verify_apks.sh: PASS (fixed pipefail/SIGPIPE bug in the verifier itself;
+  apksigner v2 verifies, signer CN=GEOCENTRIX-LK, package/versionCode 38/3.25.0 correct).
+- README.md unchanged (md5 582821ba70b0379f2add699cedf80b60).
+- GitHub Actions remains the release path: push to main/master or tag v*,
+  one universal APK, JDK 21, SDK 35, NDK 29.0.13846066.
+
+v3.25.1 HOTFIX (build 39) — app would not start on Android 14/15
+- App.kt: engine now attaches in attachBaseContext with the sample sequence
+  (closeCodeInit -> onBeforeMainApplicationAttach -> doAttachBaseContext ->
+  onAfterMainApplicationAttach); every step guarded, failures logged to
+  engineError instead of crashing the host. Home always opens.
+- Main.kt: splash warm-load and startup home/checkStartupAccess/runExtra
+  guarded; home hidden-count now uses the loaded cache (no engine call on UI thread).
+- patch.py: BEnvironment GEO-Space redirect is now computed once and cached
+  (no mkdirs/probe-file I/O on every clone launch).
+- Verified: assembleRelease BUILD SUCCESSFUL, 1 universal APK, verify_apks.sh PASS.
+
+v3.25.2 (build 40) — Google Play Services removed
+- Host app has NO play-services / Firebase / FCM dependency (only :Bcore + core-ktx).
+- Notify.kt uses ONLY the platform NotificationManager (channel "falcon"):
+  Falcon OS clone notifications (installed / failed / launching / runtime /
+  stopped, with app icon) work WITHOUT Google Play Services installed.
+  Added POST_NOTIFICATIONS guard + thread-safe ids + icon failure isolation.
+- patch.py hook 11: engine isSupportGms()=false and installGms() is a no-op,
+  so Google apps/services are never auto-installed into Falcon OS.
+  A clone that itself needs GMS can still be imported manually as an APK.
+- Verified: assembleRelease BUILD SUCCESSFUL, 1 universal APK, verify_apks.sh PASS,
+  no gms/firebase entries in APK, no com.google.android.gms classes in dex.
+
+v3.26.0 (build 41) — crash fixes + true file launching + Ultra Performance
+- GameTools overlay can no longer crash clones: attach() is fully guarded,
+  the Window.Callback proxy returns safe defaults (never null for primitives,
+  the old NPE source), casts are safe, host activities are skipped, and a
+  new per-app "Safe mode" (long-press) disables overlay/gamepad/status for
+  any clone that still crashes.
+- Launch check fixed: the 12s "App did not open" test used hasWindowFocus(),
+  which falsely failed whenever a clone opened in its own task. It now checks
+  the clone's real process and only reports failure when nothing is running.
+- File launching is now TRUE end-to-end:
+  .apk/.apks/.xapk/.apkm -> Falcon OS importer (incl. nested-zip APKM and
+  packageName/package manifest keys, split CPU filtering, OBB to GEO-Space);
+  .exe -> staged to Apps/EXE and handed to Winlator with a FileProvider
+  content:// URI; .iso -> Apps/ISO to Vectras/QEMU the same way;
+  .ipa -> Apps/IPA to an IPA-runtime add-on when installed.
+  Folder drops (AutoImport), the file picker, Add menu and GEO-Space/Apps
+  list all route the same way. Honest limit: Android itself cannot execute
+  EXE/ISO/IPA — the matching add-on does; without it the file is staged and
+  a clear install message is shown.
+- Power modes: Ultra Performance (sustained perf + screen held, 0.5s status),
+  Balanced/Eco (1s), Battery Saver (2.5s status, reduced sampling, no
+  sustained perf), Light (no animations + 2.5s). Old Light installs migrate.
+- Engines.prepare() steps are individually guarded so a failed refresh/cache
+  clear never blocks a launch. No Play Services/Firebase added.
+- Verified: assembleRelease BUILD SUCCESSFUL, 1 universal APK, verify_apks.sh PASS.
+
+v3.27.0 (build 42) — notifications switch, Facebook Lite fix, draggable gamepad, fast loading
+- Notifications: the "Play Services to get app notifications" prompt is GONE.
+  New Menu -> Notifications screen with a master ON/OFF switch (instant,
+  remembered), Android permission status, and a test notification. When ON,
+  cloned-app notifications appear in real time as the clone posts them
+  (engine forwards them live) plus Falcon OS launch/install alerts with the
+  app icon — all via the platform NotificationManager, no GMS/FCM needed.
+  When OFF, every Falcon OS notification stops (host + engine gate).
+  The startup permission flow no longer nags about notifications.
+- Facebook Lite + more apps working: engine WebView data-directory suffix
+  is sanitized (":" -> "_") and guarded — the old suffix created invalid
+  WebView data dirs that black-screened/crashed WebView-heavy clones
+  (Facebook Lite, Messenger Lite, social/news apps). Safe mode (v3.26)
+  remains for any app that still misbehaves.
+- Gamepad overlay: the floating 🎮 button is now draggable anywhere on
+  screen (position saved per game); a tap still opens the game menu.
+- Fast loading: Menu -> Network -> "Fast loading" (default ON) holds a
+  low-latency Wi-Fi lock + multicast lock while GEO-Space runs, so cloned
+  apps load without Wi-Fi power-save stalls. Toggle it OFF to save battery.
+- Verified: assembleRelease BUILD SUCCESSFUL, 1 universal APK, verify_apks.sh PASS.
+
+v3.28.0 (build 43) — Facebook Lite / WebView apps fix (real provider)
+- Root cause found for "not working" WebView clones (Facebook Lite,
+  Messenger Lite, social/news apps): the engine's two WebView proxies were
+  never registered, returned null from getWho(), and their fallbacks gave
+  callers an EMPTY provider list. On top of that, the virtual
+  PackageManager's open-package list was missing Samsung and OnePlus
+  WebView providers, so on those phones the phone's only WebView provider
+  was hidden from every clone.
+- Fix (engine patch.py hook 14):
+  * AppSystemEnv now delegates ALL known WebView providers
+    (Google, AOSP, Samsung, Huawei, OnePlus, beta/dev/canary) to the real
+    phone PackageManager.
+  * IWebViewUpdateServiceProxy is now a real BinderInvocationStub on the
+    "webviewupdate" service and is REGISTERED in HookManager. Its
+    fallbacks return the WebView provider actually installed on the phone
+    instead of null / empty list.
+  * WebViewFactoryProxy fallbacks resolve the installed provider package
+    instead of hard-coding com.google.android.webview (which does not
+    exist on Samsung/OnePlus/Huawei phones).
+  * The v3.27 sanitized WebView data-directory suffix stays in place.
+- Fast loading made safe: the low-latency Wi-Fi + multicast locks are now
+  taken only in the GEO-Space main process (v3.27 took them in every
+  cloned-app process too, which is wasteful and can misbehave on some
+  OEMs). Menu -> Network -> Fast loading toggle unchanged.
+- Diagnostics: long-press an app -> compatibility report now shows
+  "WebView on this phone: <provider> <version>" so you can see exactly
+  which WebView your phone provides. If it says "none found", install or
+  enable Android System WebView / Chrome on the phone itself.
+- Honest limit: a clone can only use the WebView provider installed on
+  the phone. No Play Services/Firebase added; notifications still use the
+  platform NotificationManager with the Menu -> Notifications ON/OFF
+  switch from v3.27.
+- Verified: assembleRelease BUILD SUCCESSFUL, 1 universal APK,
+  verify_project.py PASS, verify_apks.sh PASS.
+
+v3.29.0 (build 44) — all options added + ultra fast / battery save / smooth full build
+Audit of the full spec (home lock-row, long-press menu, Falcon menu,
+floating panel, gamepad/status overlays, GEO-Space folders, importers,
+add-ons, notifications): most options already existed. This build wires
+the broken/fake/missing ones and removes nothing.
+- Notifications: launch notifications are now OFF by default (no more
+  "Running" spam on every open). Menu -> Notifications gains a separate
+  "Launch notifications" switch; clone-posted notifications still arrive
+  in real time when the master switch is ON. No Play Services message.
+- Status overlay (both Bubble floating overlay and in-game overlay):
+  now one shared system — 2-4 lines from Status overlay settings:
+  line1 FPS + down/up KB/s (1s) + ping ms, line2 CPU%+temp / GPU+temp /
+  RAM%, line3 battery temp + power + launched-app down/up + all data
+  used, line4 app name. Drag to move (saved per app), tap toggles
+  full-black / saved mid transparency, side-snap shrinks text.
+  The Bubble overlay previously ignored the lines/transparency settings
+  and showed only 2 fixed lines — fixed.
+- Auto gamepad/status: opening a game, a gamepad-enabled clone, or (new
+  Performance toggle) any clone now brings up the floating button +
+  status overlay at open time, respecting the manual status OFF switch.
+- Web page fix (long-press) is now wired: when ON, the clone cache is
+  cleared before launch so a broken WebView cache (Facebook Lite black
+  screen) rebuilds. v3.28 real-provider fix stays.
+- Root / Developer options / Shizuku: honest OS-only detection added
+  (Modules.osAccessState: Shizuku installed? root binary present?).
+  Long-press toggles and Add-on modules show the real device state.
+  Android still keeps clones unprivileged — no fake root is promised.
+- New Menu -> Performance center: power mode, fast loading, launch
+  notifications and auto gamepad/status in one screen.
+- New Menu -> Intents: every clone listed with open-inside-Falcon /
+  open-phone-copy / share-via-Shared-Folder / copy-package actions.
+- Ultra fast & battery save & smooth: splash is power-aware (Ultra
+  0.7s, Light/Battery skip animation); status sampling follows power
+  mode (Ultra 0.5s, Balanced 1s, Saver/Light 2.5s) in both overlays;
+  fast Wi-Fi lock held only in the main process; Light/Battery disable
+  sustained performance and animations.
+- Honest limits unchanged: EXE needs Winlator add-on, ISO needs
+  Vectras/QEMU add-on, IPA needs an IPA-runtime add-on; WebView uses
+  the provider installed on the phone; no GMS/Firebase added.
+- Verified: assembleRelease BUILD SUCCESSFUL, 1 universal APK,
+  verify_project.py PASS, verify_apks.sh PASS.
+
+v3.30.0 (build 45) — Settings / Falcon Controls Center icon cleanup
+- Removed duplicate icons: every Controls Center card now has its own
+  unique modern SVG-style vector icon matched to its name (40 cards,
+  40 different icons; previously apps/disk/gear/chip/off/log/file were
+  reused up to 6 times). New: clone, import, autoin, multi, update,
+  task, foldergeo, storage, sort, perf, intent, display, device, perm,
+  boot, engine, info, crash, export, shared, privatevault, hidden, applock,
+  kill, cache, data, status, overlay, addon, debug, record, minimize,
+  notif.
+- Fixed broken glyphs: bubble (was a plain ring), gear (broken blob),
+  net (triangle blob -> Wi-Fi arcs), style (half-moon -> palette),
+  shot (broken camera hole), off/share/update/perf/kill/cache/
+  foldergeo/shared/addon/privatevault/task redrawn and visually QA-checked
+  on a rendered contact sheet. Detail holes use evenOdd fillType so
+  they stay open after tinting.
+- Home folder cards now use the folder icon (was the file icon).
+- Detail dialog buttons now use cache/data icons (were disk/off).
+- Per-card accent tint in the Controls Center (Main.accentIcon):
+  amber power/perf/boot, red kill/crash/record, gold lock/private/
+  perm, green storage/cache/data, sky net/debug/intent, violet
+  sound/notif/overlay, grey off/minimize, neon blue otherwise.
+  card()/button() mutate drawables so tints never leak.
+- Verified: assembleRelease BUILD SUCCESSFUL, 1 universal APK,
+  verify_project.py PASS, verify_apks.sh PASS. README.md untouched.
+
+v3.31.0 (build 46) — Status overlay fix & upgrade (90-100% result push)
+- Main status = status overlay. Auto-detect at open: games always get the
+  status overlay; gamepad clones / Auto gamepad / new "Auto status overlay
+  on every open" (Settings + Performance center) bring it up for any clone.
+  The in-game overlay installs itself in every clone unless status is
+  switched off or Safe mode is ON.
+- New shared StatusView: both overlays (in-game + floating Bubble) now show
+  the SAME colored icon rows — 16 dedicated topic-matched SVG icons
+  (st_fps, st_down, st_up, st_ping, st_cpu, st_temp, st_gpu, st_gputemp,
+  st_heat, st_power, st_batt, st_ram, st_data, st_app, st_clock, st_disk,
+  + st_net) — every field has its own icon, no duplicates (CPU temp =
+  thermometer, GPU temp = shield-thermometer, all-temps = flame).
+- Fields (choose + reorder in Settings): FPS, download speed, upload
+  speed, ping ms, CPU usage %, CPU temperature, GPU usage %, GPU
+  temperature, ALL temperatures, power usage, battery % + temp, RAM %,
+  launched-app data (1s down/up + all used data), app name, clock, free
+  storage. Blocked readings show "—" honestly (never faked).
+- 1-20 lines (was 2-4): fields chunk into your line count; 20 lines =
+  one field per line. Drag to move (saved per app), side-snap shrinks
+  text automatically, tap overlay = full black, tap outside = back to
+  mid transparent (default 55%; presets 25 mid / 75 solid in settings).
+- New Status overlay settings page: lines 1-20 slider, background
+  transparency 5-95%, text size, icons ON/OFF, auto-overlay switch,
+  text color presets, background color presets, field multi-select,
+  field order (tap field -> tap new position), plus the existing
+  gamepad opacity/size and Reset positions. Scrollable, nothing removed.
+- Verified: assembleRelease BUILD SUCCESSFUL, 1 universal APK,
+  verify_project.py PASS, verify_apks.sh PASS. README.md untouched.
+
+v3.32.0 (build 47) — Status overlay real-device fix (icons in games + drag)
+- BUG FIX (why v3.31 icons looked missing in games): StatusView resolved
+  st_* icons against the view context package. Inside a cloned game that
+  context is the clone, so host icons never resolved. Icons now always
+  load from the HOST package (App.context()). Children also no longer
+  steal touches from the container drag/tap handler.
+- BUG FIX (floating overlay jump on first drag): Bubble drag used
+  view-local v.x/v.y (=0) with gravity-relative offsets. Now drags in
+  screen coordinates via getLocationOnScreen, switches to TOP|START on
+  first move, and side-snap shrink (0.92) works on the floating overlay
+  exactly like the in-game overlay.
+- Blocked readings are now labelled honestly instead of bare dashes:
+  "ping…", "load x.xx", "GPU n/a", "temps n/a", "power n/a", etc.
+- Background transparency now reaches 100% (presets 25 mid / 55 default /
+  75 solid / 100 full black); tap overlay = full black, outside = mid.
+- 5 extra info fields (user asked "add any info (5)"), each with its own
+  unique colored SVG icon: CPU load + cores (st_cpu2), screen brightness
+  (st_sun), media volume (st_sound), network type + Wi-Fi signal
+  (st_signal), uptime + charge state (st_theme). 21 fields total.
+- Verified: assembleRelease BUILD SUCCESSFUL, 1 universal APK,
+  verify_project.py PASS, verify_apks.sh PASS. README.md untouched.
+
+v3.33.0 (build 48) — Transparent controls + correct FPS + launched-app name
+- Transparent controls ON the overlay (no Settings trip): in-game menu
+  (Falcon chip -> "Overlay transparency...") slider 5-100% + 25/55/75/100
+  presets saved per app; floating panel (◈ -> "Overlay transparency")
+  presets saved globally. Tap overlay = full black, outside = saved %.
+- FPS correct value: Bubble tick previously copied the raw frame count
+  every tick, so Ultra 0.5s halved FPS and Saver 2.5s inflated it. Now
+  FPS = frames / true elapsed seconds over a 1s window, exponentially
+  smoothed (StatusMetrics.fpsSmooth), capped 0-240, "FPS ..." while the
+  first window fills. Same smoothing in the in-game Choreographer counter.
+- All status + app name detection: Main now passes the exact launched
+  clone (pkg + label) to Bubble and remembers last_launched.txt. Bubble
+  also auto-detects the running clone process when extras are missing,
+  so appname/appdata always refer to the LAUNCHED app, never "Falcon OS"
+  by mistake. In-game label falls back clone PM -> host PM -> package.
+  Floating panel gains "All status now" one-line summary.
+- Verified: assembleRelease BUILD SUCCESSFUL, 1 universal APK,
+  verify_project.py PASS, verify_apks.sh PASS. README.md untouched.

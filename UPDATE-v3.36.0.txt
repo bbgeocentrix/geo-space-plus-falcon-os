@@ -1,0 +1,54 @@
+GEO-Space + Falcon OS — UPDATE v3.36.0 (build 51)
+==================================================
+Status fix: auto-detect app + correct info + more info.
+All v3.35 options kept. Nothing removed.
+
+AUTO-DETECT APP (fixed)
+-----------------------
+- One shared detector (StatusMetrics.resolveApp) now answers "which app
+  is running" for BOTH overlays and the host Status screen:
+  explicit running clone > running clone process > last launched app >
+  Falcon OS itself. Host package and engine ":pN" slots are never
+  reported as the app.
+- Floating (Bubble) status used to detect the app ONCE and keep showing
+  the first game after you switched. It now re-detects on EVERY tick
+  (0.5s Ultra / 1s Balanced / 2.5s Saver), so switching games updates
+  the app name, per-app data and totals immediately.
+- In-game status always shows ITS OWN clone (attach package) with the
+  label/uid resolved host-PM first, then clone PM, then the clone list.
+- Menu -> Status now starts with "Detected app: <name> (<pkg>) • running"
+  plus the full live status line.
+
+CORRECT INFO (fixed)
+--------------------
+- Per-app ↓/↑ KB/s: old code assumed every sample was exactly 1 second,
+  so Ultra (0.5s) doubled it and Battery Saver (2.5s) cut it to 40%.
+  Rates now divide by the REAL elapsed time between samples, and reset
+  cleanly when the detected app changes. Totals (all MB) unchanged.
+- FPS stays on the true 1s-window smoothed value (v3.33/v3.35).
+- Ping/delay shows "…" until the first real measurement instead of a
+  fake number. Blocked readings (temps/GPU/power on some phones) still
+  show "—" / "n/a" honestly — Android restricts those sensors.
+
+MORE INFO (new fields, optional in Status overlay settings)
+------------------------------------------------------------
+- App network delay (ms) — st_netdelay icon
+- Display refresh (Hz) — st_refresh icon (e.g. 90Hz/120Hz)
+- Device + Android — st_device icon (e.g. "Pixel 8 · Android 14")
+Total fields: 24. Enable them in Menu -> Status overlay settings ->
+field multi-select. The "All status now" line and host Status screen
+include app name, delay, refresh and device automatically.
+
+HONEST LIMITS
+-------------
+- Not tested on a physical phone (sandbox build only). Please test:
+  open game A (status shows A), switch to game B (status shows B within
+  a second or two), check per-app ↓/↑ against a download.
+- GPU % / temperatures / power depend on what the phone exposes to
+  normal apps; where blocked they show "—".
+- No Google Play Services / Firebase. README.md untouched.
+
+Changed files: StatusMetrics.kt, StatusView.kt (unchanged, shared),
+Bubble.kt, GameTools.kt, AppTools.kt, res/drawable/st_netdelay.xml,
+st_refresh.xml, st_device.xml, app/build.gradle, VERSION.txt,
+PROJECT-INFO.txt, UPDATE-v3.36.0.txt (+ docs/UPDATE.txt copy).

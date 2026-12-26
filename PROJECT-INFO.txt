@@ -1,4 +1,4 @@
-GEO-Space + Falcon OS v3.18.0
+GEO-Space + Falcon OS v3.41.0
 ============================
 Package: bb.geo.dual.space.plus.falcon.os.app
 App name: GEO Space
@@ -7,20 +7,31 @@ Company / community: GEOCENTRIX-LK
 Owner: BIG BOSS
 
 Kotlin (app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/)
-  App.kt        Application, BlackBox boot, logs, engineReady
-  Main.kt       UI, long-press, folders, permissions, install, settings
-  GameTools.kt  PSP gamepad, macros, key bind, FPS/status overlay
-  Notify.kt     Falcon OS notification channel + install/launch alerts
-  Bubble.kt     Floating assistant (screenshot, record, status, tools)
-  AppTools.kt   SPACES=1, list cache, storage/CPU helpers
-  Store.kt      GEO-Space directories
-  Engines.kt    Launch modes
-  Importer.kt   APK/APKS/XAPK into Falcon OS + notifications
-  Recorder.kt   Screen record + screenshot
-  Lock.kt, Compat.kt, Panel.kt, BootReceiver.kt, AppPicker.kt
+  App.kt          Application, BlackBox boot, logs, engineReady (RESTORED v3.25)
+  Main.kt         UI, long-press, folders, permissions, install, settings,
+                  home lock-row, share-intent bridge
+  GameTools.kt    Status overlay attach only (gamepad removed v3.41)
+  PadView.kt      Removed placeholder (gamepad fully removed v3.41)
+  PadPrefs.kt     Removed stub — posFile only for old layout cleanup
+  FalconTheme.kt  Royal/neon/black-2.0 glass theme helpers
+  StatusMetrics.kt FPS/net/ping/CPU/GPU%/all-temps/power/data sampling (v3.31: 16 fields, 1-20 lines, user order/colors)
+  StatusView.kt     Shared colored-icon status overlay view (st_* SVG icons)
+  Notify.kt       Falcon OS clone notifications (title/icon/details)
+  Bubble.kt       Floating assistant (background panel, draggable status)
+  AppTools.kt     SPACES=1, list cache, storage/CPU helpers
+  Store.kt        GEO-Space primary folders (first-launch create)
+  Engines.kt      Launch modes
+  Importer.kt     APK/APKS/XAPK/APKM into Falcon OS + OBB to GEO-Space
+  ShareBridge.kt  Primary <-> Shared, FileProvider share-out
+  PrivateVault.kt AES-GCM private storage
+  Recorder.kt     Screen record + screenshot
+  Lock.kt, Compat.kt, Panel.kt, BootReceiver.kt, AppPicker.kt, Modules.kt, AutoImport.kt
 
 Primary path: /storage/emulated/0/GEO-Space/
-  Android/data, Android/obb, Apps/APK|APKS|XAPK, Downloads, …
+  Android/data, Android/obb, Android/media, Apps/APK|APKS|XAPK|APKM|IPA|EXE|ISO,
+  Download + Downloads(+Imported), Shared, Private, Hides, Modules, Cache
+Never use the primary device Android/ folder for Falcon OS data.
 
-Build: GitHub Actions universal APK (4 ABIs)
-Theme: glass, royal + neon blue, #080808
+Build: GitHub Actions universal APK (armeabi-v7a + arm64-v8a + x86 + x86_64, one APK)
+Theme: glass, royal blue + neon blue, #080808 black 2.0, SVG icons only
+See UPDATE-v3.25.0.txt (v3.26.0 section) and docs/UPDATED-FILES-AND-PATHS.md

@@ -1,0 +1,44 @@
+GEO-Space + Falcon OS v3.40.0 (build 55) — Modern UI list / card view
+======================================================================
+Package: bb.geo.dual.space.plus.falcon.os.app
+
+WHAT CHANGED (UI only — every option and action works exactly as before)
+------------------------------------------------------------------------
+1) Control Center (Falcon menu) — now a modern LIST view.
+   - Was: 4-column grid of small text cards.
+   - Now: vertical list of glass card rows. Each row shows:
+       [ setting icon image ]  Setting name
+                               setting info (small line under the name)
+                               >
+   - All 41 settings kept, same order, same actions. Each row has a short
+     info line (for example "Power mode: fast / smooth / battery",
+     "Falcon OS storage quota (1024 MB)", "Clone notifications without
+     Play Services"). Icons are unique per setting and match the name.
+
+2) Controls settings — now a modern CARD / list view.
+   - Was: plain text list.
+   - Now: same glass card rows with icon image + setting name + setting
+     info for: Auto gamepad + chip, Default pad opacity, Default pad size,
+     Remove a clone, Reset all gamepad layouts,
+     Clear preserved removed files, GEO-Space download folder.
+   - The "updates cloned" options stay REMOVED from here (as requested).
+
+3) ALL remaining dialogs converted to the modern Falcon glass style.
+   - Rounded dark glass panel, neon stroke, white title/text, neon buttons,
+     dark list rows — in Main, GameTools, Bubble (floating menu),
+     Lock (App lock) and AppPicker.
+   - Includes nested dialogs (status field order, Hidden apps, Intents),
+     engine / remove-clone / Add-on modules / folder / permissions dialogs,
+     and the "Working..." progress dialogs.
+   - Behaviour unchanged: same titles, items, buttons and actions.
+
+4) Home page app grid stays as cards (each cloned app is a card with its
+   icon + name), and the search box keeps the Falcon glass style.
+
+New reusable row helper: FalconTheme.settingRow() — icon chip + name + info
++ chevron, used by both the Control Center list and Controls settings.
+
+No behaviour, storage, gamepad, status-overlay or add-on changes in this
+release. EXE/ISO/IPA still need an add-on app (Winlator/Vectras/IPA runner);
+imported-file removal and the repeated-toast fix from v3.39.0 are unchanged.
+No Google Play Services / Firebase dependency.

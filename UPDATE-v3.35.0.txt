@@ -1,0 +1,74 @@
+GEO-Space + Falcon OS — UPDATE v3.35.0 (build 50)
+==================================================
+Fix release for "options not showing & not working" (v3.34 on phone).
+All v3.34 options are kept. Nothing was removed.
+
+WHY OPTIONS DID NOT SHOW (fixed)
+--------------------------------
+1. Game controls were OFF by default: the in-game chip/pad only appeared
+   when a per-app "on" flag existed. Now controls are ON by default for
+   every clone open. Turn OFF per app: long-press app -> Game controls.
+   Turn OFF for all: Menu -> Controls settings -> Auto gamepad OFF.
+   Legacy "on" flag still forces ON; new "off" flag always wins.
+2. Controls settings card did nothing: it was accidentally nested inside
+   the Update-clones function. It is now a real host screen:
+   Menu -> Controls settings (clone update/remove + gamepad defaults):
+   - Update clones now / Check outdated clones (toast list)
+   - Auto gamepad + chip on every clone open ON/OFF
+   - Default pad opacity / size for new clones (tap to cycle)
+   - Remove a clone... (same app-only / app+files dialog)
+3. Floating Bubble pad buttons sent NO keys (visual only). They now send
+   real key events: D-pad, face buttons (A/B/X/Y), L1/L2/R1/R2, SEL,
+   START, plus L/R drag sticks and custom C1-C4 buttons read from the
+   launched game's own pad settings. Works best with the game window
+   focused; some games ignore injected keys (OS limit, see below).
+4. Safe mode OFF left the old opt-out flags behind. Safe mode OFF now
+   clears them so default-ON controls return.
+5. Performance screen still defaulted Auto gamepad OFF. Fixed to ON.
+
+CLONE UPDATE / REMOVE / AUTO-IMPORT (as requested)
+--------------------------------------------------
+- Already-cloned app found in the MAIN GEO-Space folders
+  (Apps/APK, APKS, XAPK, APKM + Imports) now shows an automatic
+  "Updated: <package>" toast + Falcon OS notification after install,
+  and the update keeps the clone's data. Plain .apk packages are
+  detected before install; bundle files use the install result.
+- The same scan now also runs automatically when you open a clone, so
+  APKs you dropped into GEO-Space folders while away are imported
+  without opening the menu. Processed files move to
+  GEO-Space/Downloads/Imported (never deleted).
+- Remove dialog unchanged: "Remove app only" saves files under
+  Hides/Removed/<pkg>_<time>/ and re-cloning the same app restores
+  them; "Remove app + files" deletes GEO-Space Android/data|obb|media
+  files for that package.
+- Menu -> Update clones still refreshes outdated clones from the phone
+  copies with an automatic "Updated" toast per app.
+
+STORAGE (unchanged rules, made reliable)
+-----------------------------------------
+- GEO-Space/Android/data, Android/obb, Android/media stay the clone
+  roots. The engine redirect is now re-checked cheaply: if GEO-Space
+  did not exist at first launch, routing starts working as soon as the
+  folders appear (no app restart needed).
+- Clone downloads use GEO-Space/Download (mirrored to Downloads) and
+  are synced before every clone launch.
+- No Falcon OS data is written to the primary /Android/data folder.
+
+HONEST LIMITS
+-------------
+- Not tested on a physical phone in this build (sandbox build only).
+  Please test: open any game -> chip/pad should appear by itself;
+  Menu -> Controls settings should open; drop an updated APK into
+  GEO-Space/Apps/APK and open Falcon OS -> "Updated" toast.
+- Floating-pad key injection depends on the game accepting injected
+  keyboard/gamepad events; the in-game pad (tap the chip) remains the
+  primary control path and works inside the clone process.
+- Public phone media folders (Music/Pictures/DCIM) cannot be fully
+  redirected by any virtual engine without root; clone media uses
+  GEO-Space/Android/media as the saved copy.
+- No Google Play Services / Firebase in this APK. Notifications use
+  the normal Android notification system.
+
+Changed files: Main.kt, GameTools.kt, Bubble.kt, AutoImport.kt,
+patch.py, app/build.gradle, VERSION.txt, PROJECT-INFO.txt,
+UPDATE-v3.35.0.txt (+ docs/UPDATE.txt copy). README.md untouched.

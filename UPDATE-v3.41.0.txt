@@ -1,0 +1,51 @@
+GEO-Space + Falcon OS v3.41.0 (build 56) — Gamepad removed, modern toasts, per-clone DPI, auto-remove notifications, add-on Get options
+===========================================================================================================================================
+Package: bb.geo.dual.space.plus.falcon.os.app
+
+WHAT CHANGED
+------------
+1) Game controls / gamepad FULLY REMOVED (your request: "@ game controls + game pad fully removed (flot button & more)").
+   - Removed: on-screen pad, floating game chip/button, key bindings, macros, custom buttons, pad layout editing, pad opacity/size settings, "Auto gamepad + chip", "Reset all gamepad layouts", Gamepad settings menu entry.
+   - Controls settings now holds: Auto status overlay toggle, Remove a clone, Clear preserved removed files, GEO-Space download folder. (The removed "updates cloned" option stays removed.)
+   - GameTools now installs ONLY the status overlay. PadView.kt is an empty placeholder and PadPrefs.kt keeps only posFile() for old-layout cleanup. Safe mode now disables only the status overlay.
+   - Status overlay still auto-shows for games (and for every clone when Auto status overlay is ON).
+
+2) Modern UI everywhere ("more menu & dialogs & tost & cards & list viwe & buttons & text & all = convert modern ui & main theem").
+   - New FalconTheme.toast(): every toast in the app is now a dark-glass pill with neon stroke and white text (stock Toast fallback if overlay window is unavailable). Converted Main, Bubble, AutoImport, Modules, Lock, AppPicker, ShareBridge, Recorder.
+   - Dialogs, Control Center list rows, Controls settings card rows already use the Falcon glass style from v3.40; theme unchanged otherwise.
+
+3) Notifications auto-remove when the cloned app closes ("@ notification auto remove app close after").
+   - Clone notifications posted by Falcon OS are now tracked per package (memory + SharedPreferences).
+   - When a clone process dies, the engine (BProcessManagerService.onProcessDie) already cancelled the clone's own virtual notifications; v3.41 also cancels the host Falcon notification for that package via Notify.cancelForPackage().
+   - Force stop, Safe mode stop, Web-page-fix stop and App Remove also cancel that clone's notifications immediately.
+   - Still platform NotificationManager only — no Google Play Services / Firebase.
+
+4) Per-clone custom DPI / display size ("@ launched app custome dpi size set ... add to clone app long press menu").
+   - Long-press a clone -> "Display size / DPI: ..." opens the picker: Default (phone DPI), 120-600 presets, Custom 120-640, Reset.
+   - Stored per clone (dpi_<key>) and written to <pkg>.dpi before launch. The engine hook (AppInstrumentation) reads it before the clone Activity is created and scales that Activity's Resources Configuration (densityDpi/density/scaledDensity). Host display is untouched; applies on next open; no file = phone default.
+
+5) Status overlay format: Icon + name + status ("@ status overlay status format use this type{ Icon + name + status }").
+   - Each field now shows its topic icon, then the field name (CPU usage %, FPS, Download speed, Ping (ms), ...), then the live value. App name stays value-only (it IS the name).
+
+6) Add-ons: already-installed detection + Get options ("@ addons allready installed or auto install ... .exe & .iso & .ipa").
+   - Researched honestly (see below). Add-on modules menu now shows "already installed ✓" / "not installed" per add-on.
+   - New "Get add-on..." menu: opens the official download page (Winlator GitHub Releases, Vectras official site, Shizuku) or installs a user-picked APK through the system installer (you confirm). No silent sideloading and no third-party APK bundled inside GEO-Space.
+   - Imported EXE/ISO/IPA files keep the v3.39 manager (open / remove one / remove all) with no repeated-toast loop.
+
+RESEARCH NOTES (EXE / ISO / IPA — honest limits)
+-------------------------------------------------
+- EXE: Winlator (https://github.com/brunodev85/winlator, LGPL-2.1) runs Windows x86_64 apps via Wine + Box86/Box64. It is a separate app with its own containers; it cannot be honestly embedded "inbuilt" into this APK. GEO-Space detects it, offers the official download, and hands files to it via content URI.
+- ISO: Vectras VM (https://github.com/xoureldeen/Vectras-VM-Android, GPLv2) is a QEMU-based VM app; same approach — detect, offer official download, hand off the ISO. Booting a full guest OS needs a VM app; Android alone cannot do it.
+- IPA: no legitimate inbuilt IPA runner for Android exists. IPA files are iOS binaries tied to Apple frameworks; they cannot run natively on Android. (touchHLE only covers some very old iOS games; TrollStore/AltStore are iOS-side tools.) GEO-Space keeps IPA files in GEO-Space/Apps/IPA and hands them to an installed IPA-runtime add-on when one exists; otherwise use the Android version of the app.
+
+UNCHANGED / KEPT
+----------------
+- Native support: .apk .apks .xapk .apkm (incl. multi-split). .exe/.iso/.ipa need the add-ons above.
+- Falcon OS branding, no GMS/Firebase dependency, GEO-Space primary storage (Android/data|obb|media, Download), universal APK (arm64-v8a, armeabi-v7a, x86, x86_64), 1 GB default quota, App Remove vs App + Data Remove, status metrics (FPS, ping, CPU/GPU %, temps, power, app data, app name).
+
+KNOWN LIMITS
+------------
+- DPI applies to the clone Activity Resources at open time; a few games that lock their own display metrics may ignore it.
+- Notifications auto-remove covers Falcon OS host notifications + the clone's own virtual notifications on process death/force-stop; a clone that keeps a foreground-service notification may keep it until that service stops.
+- Add-on runtimes (Winlator/Vectras) are separate installs by design; see research notes above.
+- Built and verified on the build machine only; please test on your phone (especially DPI on your games, status overlay values, and EXE/ISO handoff).

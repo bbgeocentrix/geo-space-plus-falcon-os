@@ -1,0 +1,61 @@
+GEO-Space + Falcon OS v3.38.0 (build 53) — Modern UI, full Falcon OS rename,
+split bundles, Controls cleanup, 1 GB default storage
+================================================================
+
+WHAT'S NEW
+1) MODERN UI (all dialogs/buttons):
+   - Every host dialog (pick lists, confirmations, messages, multi-select,
+     Engine, GEO folder, remove-clone) now uses the modern Falcon glass
+     style: rounded dark panel, neon-blue stroke, white text, neon buttons.
+   - Control Center opens in a rounded Falcon glass window.
+   - Home search box uses the glass style.
+   Behaviour of every dialog is unchanged — only the look is modern.
+
+2) SPLIT APK BUNDLES (.apks / .xapk / .apkm):
+   - .apks (bundletool): splits/ entries are used, standalones/ never mixed.
+   - .xapk: manifest.json read at any depth (package name), OBB game data
+     extracted to GEO-Space/Android/obb/<pkg>/ and synced to the engine.
+   - .apkm: nested-zip bundles unpacked one level with the same split rules;
+     wrong-CPU splits are skipped, base APK auto-detected
+     (base.apk / base-master.apk / master.apk / <package>.apk / largest valid).
+   - Clearer error messages for damaged/encrypted/AAB files.
+
+3) FULL RENAME TO FALCON OS:
+   - All user-visible names now say "Falcon OS" (launch modes, Engine dialog,
+     permission dialogs, Device info, add-on list, crash-log labels).
+   - Internal engine API identifiers are unchanged (required to compile/run);
+     the engine folder name on disk is also unchanged for compatibility.
+
+4) CONTROLS SETTINGS CLEANUP + EXTRA TOOLS:
+   - Removed the "updates cloned" options from the Controls settings card
+     (clone refreshing stays in Menu -> Update clones).
+   - Added: Reset all saved gamepad layouts, Clear preserved files of
+     removed clones, GEO-Space download folder info.
+
+5) ICONS FIXED (no duplicates):
+   - Performance and Hidden apps now have their own unique modern icons
+     (previously shared files with other icons). Every Control Center card
+     keeps a distinct icon matched to its name.
+
+6) DEFAULT STORAGE 1 GB:
+   - Fresh installs now default to a 1 GB Falcon OS storage quota
+     (existing user-chosen quotas are never overwritten).
+
+7) HOME VERSION INFO:
+   - Below "FALCON OS" on the home page: "GEO Space - App v3.38.0 -
+     Falcon OS v3.38.0".
+
+8) LONG-PRESS REMOVE (direct working options):
+   - Long-press a clone now shows two direct entries in the menu:
+     "App Remove (keep saved files for re-clone)" and
+     "App + Data Remove (delete app + its files)". Tapping either runs it
+     immediately (with result toast). The 2-option remove dialog (Controls
+     settings / Hidden apps) uses the same working action.
+
+MORE SETTINGS (existing, kept): pad auto/opacity/size defaults, status
+overlay lines/colors/order, power modes, notifications, sort, storage
+quota picker (500 MB / 1 GB / 2 GB / 4 GB / custom).
+
+LIMITS (honest): no physical-device test was possible in the build
+environment — splits verified by code audit + build checks. .exe/.iso/.ipa
+still need their add-on apps (Winlator/Vectras/IPA runner).

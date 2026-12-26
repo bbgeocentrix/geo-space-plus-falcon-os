@@ -1,0 +1,41 @@
+GEO-Space + Falcon OS v3.39.0 (build 54) — EXE/ISO/IPA + add-on fixes,
+repeated-toast fix, imported-files remove option
+================================================================
+
+BUG FIXES
+1) .exe/.iso/.ipa LOOP FIXED (root cause of repeated toasts):
+   Auto-import used to re-stage and re-launch the add-on for the same
+   EXE/ISO/IPA file on EVERY scan (home open), showing the toast again
+   and again. Now each file is staged once, marked in
+   Downloads/Imported/.addon-staged.txt, and skipped on later scans.
+   One summary toast per scan instead of one toast per file.
+
+2) ADD-ON APPS NOW DETECTED + OPENED CORRECTLY:
+   - Wider package detection: Winlator forks (com.winlator.cmod/.wine/
+     .box64), Vectras forks (com.vectras.qemu/.vt), more IPA runners.
+   - Manifest <queries> added so Android package visibility cannot hide
+     Winlator/Vectras/Shizuku from detection.
+   - File handoff now tries SEND (share) first — the method Winlator and
+     Vectras reliably accept — then VIEW, then opens the add-on itself.
+   - IPA add-on entry in the modules menu now works (was silently ignored);
+     missing add-on shows ONE clear toast with the folder path.
+
+3) NEW: IMPORTED FILES MANAGER WITH REMOVE OPTION
+   Menu -> Add-on modules -> "Imported files (EXE / ISO / IPA) — open / remove"
+   - Lists every imported .exe/.iso/.ipa in GEO-Space/Apps/EXE|ISO|IPA
+     with size + "add-on ready / not installed" state.
+   - Tap a file -> "Open in <add-on>", "Remove this file",
+     "Remove ALL imported EXE/ISO/IPA files", Cancel.
+   - Remove deletes the file from GEO-Space (with confirm + result toast).
+
+HOW TO USE EXE/ISO/IPA
+- .exe -> install Winlator add-on APK (clone it in Falcon OS if you like),
+  put .exe in GEO-Space/Apps/EXE, then Menu -> Add-on modules ->
+  Imported files -> tap file -> Open in Winlator.
+- .iso -> same with Vectras in Apps/ISO.
+- .ipa -> needs a compatible IPA/iOS-runtime add-on (Android cannot run
+  IPA alone); files stage in Apps/IPA and can be removed anytime.
+
+LIMITS (honest): Falcon OS cannot execute EXE/ISO/IPA by itself — the
+add-on does the running. If the add-on itself fails to open a file, that
+is an add-on limit; the file stays saved in GEO-Space and removable.

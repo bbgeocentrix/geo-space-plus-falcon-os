@@ -1,0 +1,105 @@
+GEO-Space + Falcon OS v3.34.0 (build 49) — update details
+=========================================================
+Package: bb.geo.dual.space.plus.falcon.os.app
+Universal APK: arm64-v8a, armeabi-v7a, x86, x86_64 (one APK)
+No Google Play Services / Firebase dependency. README.md untouched.
+
+WHAT IS NEW
+-----------
+1) Fully customizable gamepad (all existing options kept):
+   - Extra control groups can be shown/hidden: L2/R2, SELECT/START,
+     PS/HOME, media pause/fast-forward.
+   - Left stick show/hide (persisted) + Right stick show/hide.
+   - Per-stick mode: D-Pad keys OR Touch drag. Touch mode drags a finger
+     at the stick position, so it works in touch-only games that ignore
+     gamepad keys. D-Pad mode keeps the old behaviour (incl. AxisSwap).
+   - Custom buttons C1-C10 are now fully editable per game:
+     * label text (e.g. RUN, JUMP)
+     * Android keycode (BUTTON_1..10, D-Pad, A/B/X/Y, L1/R1/L2/R2,
+       SELECT/START/MODE, SPACE, ENTER, ESC, TAB, BACKSPACE, DEL)
+     * action: Send key / Tap screen point / Play macro / Toggle status /
+       Show pad / Hide pad / Open game menu / Rapid-fire toggle
+     * touch point for tap actions (same "tap screen, then press" flow
+       as Bind key)
+   - Edit-layout mode unchanged: drag = move, long-press = size,
+     tap = show/hide (stick visibility now saved too).
+   - Open: in-game 🎮 menu -> Gamepad settings.
+     Old per-game settings/files are migrated automatically (defaults
+     keep previous behaviour: left stick on, right stick off,
+     right stick Touch mode, left stick D-Pad mode).
+
+2) Gamepad show/hide chip moves like the menu floating button:
+   - The floating 🎮 chip (Bubble overlay) is now draggable with the
+     same drag style as the menu bubble; position is saved.
+   - Drag = move, tap (no move) = show/hide the gamepad.
+   - The in-game 🎮 chip keeps its per-game drag + saved position.
+
+3) Clone update / re-clone toasts:
+   - Menu -> Update clones: each updated clone shows an automatic
+     "✓ Updated: <app>" toast + notification; data is kept.
+   - Home screen: if phone apps are newer than clones, an automatic
+     "Update available: ..." toast appears (max once per hour).
+   - Re-cloning a removed app (phone clone or file import) automatically
+     restores its preserved files (see 5) and toasts.
+
+4) GEO-Space storage routing for clones:
+   - Clone external data:  GEO-Space/Android/data/<pkg>/   (existing)
+   - Clone OBB:            GEO-Space/Android/obb/<pkg>/    (engine patched)
+   - Clone media:          GEO-Space/Android/media/<pkg>/  (new folder)
+   - Clone downloads:      GEO-Space/Download/ (new, mirrored with the
+     existing Downloads/ folder). Before each launch, GEO Download
+     files seed the clone's Download folder and clone downloads are
+     collected back into GEO-Space/Download/ + Downloads/.
+   - Shared Folder: file actions now include "Export to GEO Download".
+     Import-from-primary still goes to Shared; use the new action to
+     place files into the clone download folder.
+   - Honest limit: Android's public /Download folder belongs to the
+     phone OS and cannot be redirected inside a clone; apps using
+     getExternalFilesDir(DIRECTORY_DOWNLOADS) land in the clone folder
+     above and are synced to GEO-Space/Download/ at launch. Apps that
+     hard-code the public Download path are not redirected.
+
+5) Remove dialog with file choices (long-press app -> Remove):
+   - "Remove app only (save files for re-clone)": app removed; its
+     GEO-Space Android/data|obb|media files move to
+     Hides/Removed/<pkg>_<timestamp>/ (with INFO.txt).
+   - "Remove app + delete its Android files": app and its GEO-Space
+     files (plus any preserved archive) are deleted.
+   - Re-clone/import the same package later: preserved files are
+     restored automatically (merged into the new clone folders, OBB
+     synced into the engine) with an "old files/data restored" toast.
+     Current clone data is never overwritten blindly — gaps are filled.
+
+CHANGED FILES
+-------------
+PadPrefs.kt   Cfg += leftstick, stickModeL/R, extra groups,
+              customKeys/customActs/customLabels/customTaps (+ load/save)
+PadView.kt    custom key/label from cfg; group visibility; persisted
+              left-stick visibility; stick Touch/D-Pad modes; custom
+              action firing (custom:/customUp:/axisTouch: events)
+GameTools.kt  axisTouch + custom action routing (tap/macro/status/pad/
+              menu/rapid); injectStick; tunePad += stick toggles/modes,
+              extra groups, per-custom key/action/label/tap editors
+Bubble.kt     game chip drags like the menu bubble; saved chip position;
+              tap = show/hide pad
+Store.kt      Android/media + Download folders; Downloads<->Download
+              mirror; archiveCloneFiles/restorePreservedFiles/
+              deleteCloneFiles; syncCloneDownloads
+ShareBridge.kt exportToGeoDownloads/importToDownloads; faster copies
+Importer.kt   restore preserved files after successful import
+Main.kt       remove dialog (2 choices); update toasts; home outdated
+              toast (1/hour); restore on phone-clone; download sync at
+              launch; GEO folder + Shared Folder text/actions
+patch.py      hook 15: engine OBB -> GEO-Space/Android/obb/<pkg>;
+              new BEnvironment.getExternalMediaDir -> Android/media
+app/build.gradle  versionCode 49, versionName 3.34.0
+VERSION.txt, PROJECT-INFO.txt  version/layout text
+UPDATE-v3.34.0.txt (this file), docs/UPDATE.txt refreshed
+
+NOTES / LIMITS
+--------------
+- No physical-device test was possible in the build environment; the
+  APK was verified statically (signatures, ABIs, manifest, no GMS).
+  Please test on your phone: pad touch sticks in a touch-only game,
+  custom tap actions, chip dragging, remove + re-clone restore.
+- Status overlay (v3.31-v3.33) is unchanged.

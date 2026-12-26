@@ -1,0 +1,50 @@
+GEO-Space + Falcon OS — UPDATE v3.37.0 (build 52)
+==================================================
+Clone remove options fixed: the 2-option remove dialog now appears
+from EVERY remove path. All previous options kept.
+
+THE 2 REMOVE OPTIONS (dialog on every remove)
+---------------------------------------------
+1) Remove app only (save files for re-clone)
+   - Removes the clone app only.
+   - Its GEO-Space files (Android/data, Android/obb, Android/media)
+     are SAVED to Hides/Removed/<pkg>_<time>/.
+   - Clone the same app again later: old files/data are restored
+     automatically (and you get an "old files/data restored" toast).
+2) Remove app + delete its Android files
+   - Removes the app AND deletes its files in the GEO-Space Android
+     folders, plus any saved archive from an earlier removal.
+   - Cannot be undone.
+
+WHERE REMOVE NOW WORKS
+----------------------
+- Long-press app -> Remove ... opens the 2-option dialog. (was OK)
+- Menu -> Controls settings -> Remove a clone... (was OK)
+- Menu -> Hidden apps -> tap app -> "Remove clone..." (NEW — was
+  missing: hidden clones could not be removed from that screen at all)
+
+FIXES IN THIS RELEASE
+---------------------
+- Dialog rewritten clear: numbered options, each explained, plus the
+  live file sizes ("Files now: data X MB · obb Y MB · media Z MB") so
+  you can see what will be saved/deleted before choosing.
+- App-only removal now ARCHIVES FILES BEFORE UNINSTALLING. Before, it
+  uninstalled first — the engine could delete external files before
+  the save ran, so "saved" files could silently be missing.
+- Result toast always says which option ran, e.g.
+  "Removed X — app only. Files saved for re-clone: <path>" or
+  "Removed X + its Android files".
+- Remove also clears safe-mode/pin prefs and refreshes the app list,
+  so a removed clone disappears everywhere immediately.
+
+HONEST LIMITS
+-------------
+- Not tested on a physical phone (sandbox build only). Please test:
+  long-press a clone -> Remove (dialog shows both options + sizes);
+  remove app only, re-clone the same app, confirm old data returns;
+  Menu -> Hidden apps -> Remove clone... also shows the dialog.
+- The phone's own copy of the app is never touched — only the Falcon
+  OS clone. No Google Play Services. README.md untouched.
+
+Changed files: Main.kt, Store.kt, app/build.gradle, VERSION.txt,
+PROJECT-INFO.txt, UPDATE-v3.37.0.txt (+ docs/UPDATE.txt copy).
