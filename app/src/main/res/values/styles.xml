@@ -3,4 +3,13 @@
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
     </style>
+    <!-- v3.38: modern Falcon dialog look (rounded dark glass is applied
+         programmatically by FalconTheme.styleDialog; this style gives the
+         correct base window + text colors before that runs). -->
+    <style name="FalconDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:textColorPrimary">#FFFFFF</item>
+        <item name="android:textColorSecondary">#B0C4DE</item>
+        <item name="android:colorAccent">#00BFFF</item>
+    </style>
 </resources>
