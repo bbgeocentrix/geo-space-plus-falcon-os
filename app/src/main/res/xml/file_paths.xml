@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <external-path name="geo_space" path="GEO-Space/"/>
+    <files-path name="geo_internal" path="GEO-Space/"/>
+    <cache-path name="geo_cache" path="."/>
+</paths>
