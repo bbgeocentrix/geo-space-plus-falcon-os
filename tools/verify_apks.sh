@@ -50,7 +50,10 @@ for apk in "${files[@]}"; do
     od -An -tx1 -N32 "$apk" >&2 || true
     fail "APK is not a valid ZIP/APK container: $apk"
   fi
-  if ! unzip -Z1 "$apk" | grep -Fxq 'AndroidManifest.xml'; then
+  # Capture the listing first: with pipefail, `unzip | grep -q` can SIGPIPE unzip
+  # when grep exits early, making a valid APK look like it lacks the manifest.
+  apk_listing="$(unzip -Z1 "$apk")"
+  if ! grep -Fxq 'AndroidManifest.xml' <<< "$apk_listing"; then
     fail "ZIP is readable but AndroidManifest.xml is missing: $apk"
   fi
 

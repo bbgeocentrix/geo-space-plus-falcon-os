@@ -59,14 +59,14 @@ if res.exists():
                 errors.append(f"Android values resource must end in .xml: {item.relative_to(ROOT)}")
 
 source = ROOT / "app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app"
-for name in ("App.kt", "Main.kt", "BootReceiver.kt", "Store.kt", "Importer.kt", "AppTools.kt", "Engines.kt", "AppPicker.kt", "Bubble.kt", "GameTools.kt", "Recorder.kt"):
+for name in ("App.kt", "Main.kt", "BootReceiver.kt", "Store.kt", "Importer.kt", "AppTools.kt", "Engines.kt", "AppPicker.kt", "Bubble.kt", "GameTools.kt", "Recorder.kt", "PadView.kt", "PadPrefs.kt", "FalconTheme.kt", "StatusMetrics.kt", "StatusView.kt", "Notify.kt", "PrivateVault.kt", "ShareBridge.kt", "Lock.kt", "Compat.kt", "Modules.kt", "AutoImport.kt", "Panel.kt"):
     if not (source / name).is_file():
         errors.append(f"Missing Kotlin source: {name}")
 
 main_source = source / "Main.kt"
 if main_source.is_file():
     main_text = main_source.read_text(encoding="utf-8")
-    for token in ("missingBlackBoxRuntimePermissions", "Environment.isExternalStorageManager()", "Settings.canDrawOverlays(this)", "ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "requestPermissions(missing.toTypedArray()"):
+    for token in ("missingFalconRuntimePermissions", "Environment.isExternalStorageManager()", "Settings.canDrawOverlays(this)", "ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", "requestPermissions(missing.toTypedArray()"):
         if token not in main_text:
             errors.append(f"Permission flow missing expected check: {token}")
     if "WRITE_CALL_LOG" in main_text:
