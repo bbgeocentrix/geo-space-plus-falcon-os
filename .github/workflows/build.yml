@@ -48,7 +48,9 @@ jobs:
         run: |
           git init engine
           cd engine
-          git fetch --depth 1 https://github.com/ALEX5402/NewBlackbox 89b59836c66f173756a4ae258cf379a957649820
+          # Upstream latest tag at the time of v3.43.0; includes launch
+          # fallback/error handling and newer Android compatibility changes.
+          git fetch --depth 1 https://github.com/ALEX5402/NewBlackbox c170aed825cc22dee3836bd9f456777cf667712c
           git checkout FETCH_HEAD
           cd ..
           python3 patch.py engine
