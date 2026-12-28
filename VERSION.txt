@@ -1,7 +1,7 @@
 GEO-Space + Falcon OS
-Version: 3.44.0 (build 60)
+Version: 3.44.1 (build 61)
 Package: bb.geo.dual.space.plus.falcon.os.app
 Company: GEOCENTRIX-LK
 Owner: BIG BOSS
 
-No Google Play Services dependency; device-installed services are detected but not bundled. See UPDATE-v3.44.0.txt
+No Google Play Services dependency; device-installed services are detected but not bundled. See UPDATE-v3.44.1.txt

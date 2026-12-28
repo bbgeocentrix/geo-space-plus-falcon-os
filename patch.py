@@ -1,5 +1,9 @@
 import re,shutil,pathlib,sys
 e=pathlib.Path(sys.argv[1]); J=e/"Bcore/src/main/java/top/niunaijun/blackbox"
+required=(J/"utils/LogSender.java",J/"BlackBoxCore.java",J/"app/configuration/ClientConfiguration.java")
+missing=[str(p.relative_to(e)) for p in required if not p.is_file()]
+if missing:
+    raise SystemExit("Incompatible BlackBox engine tree; missing required files: " + ", ".join(missing))
 def sub(f,pat,new):
     s=f.read_text(); s,n=re.subn(pat,lambda m:new,s,count=1,flags=re.S)
     assert n==1,f"patch failed: {f.name}"; f.write_text(s)

@@ -1,0 +1,30 @@
+GEO-Space + Falcon OS v3.44.1 (build 61)
+==========================================
+
+ENGLISH
+-------
+- Fixed the GitHub Actions build failure: `FileNotFoundError` for `engine/Bcore/src/main/java/top/niunaijun/blackbox/utils/LogSender.java`.
+- Cause: the workflow had been changed to upstream commit c170aed, which is a different repository layout and does not contain the Bcore BlackBox engine tree expected by GEO-Space. The 25f release tag has the same incompatibility.
+- Restored the compatible NewBlackbox engine pin: `89b59836c66f173756a4ae258cf379a957649820`.
+- Added CI source-layout checks for LogSender.java, BlackBoxCore.java, and ClientConfiguration.java before patching.
+- Added a clear patch.py compatibility error instead of an unhandled Python traceback when an incompatible upstream tree is selected.
+- Verified the full custom patch script against the compatible engine: multi-split support, native libraries, WebView fixes, OBB/media routing, no-GMS behavior, ABI expansion, DPI handling, and notification hooks all completed successfully.
+- README.md was not edited.
+
+සිංහල
+------
+- GitHub Actions build එකේ `engine/Bcore/.../LogSender.java` සම්බන්ධ FileNotFoundError එක විසඳන ලදී.
+- හේතුව වූයේ c170aed commit එක GEO-Space patch එක බලාපොරොත්තු වන Bcore BlackBox engine layout එක නොවන වෙනත් repository layout එකක් වීමයි. 25f release tag එකද compatible නොවේ.
+- Compatible NewBlackbox engine pin එක `89b59836c66f173756a4ae258cf379a957649820` වෙත නැවත සකස් කරන ලදී.
+- Patch කිරීමට පෙර LogSender.java, BlackBoxCore.java සහ ClientConfiguration.java files පරීක්ෂා කරන CI checks එකතු කරන ලදී.
+- වැරදි upstream tree එකක් තෝරාගත් විට raw Python traceback එකක් වෙනුවට පැහැදිලි compatibility error එකක් පෙන්වයි.
+- Compatible engine එක සමඟ සම්පූර්ණ custom patch script එක සාර්ථකව පරීක්ෂා කරන ලදී.
+- README.md වෙනස් කර නැත.
+
+UPDATED PATHS
+-------------
+- .github/workflows/build.yml
+- patch.py
+- app/build.gradle
+- VERSION.txt
+- UPDATE-v3.44.1.txt
