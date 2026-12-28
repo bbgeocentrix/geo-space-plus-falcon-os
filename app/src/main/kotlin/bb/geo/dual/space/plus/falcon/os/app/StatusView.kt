@@ -25,6 +25,35 @@ class StatusView(ctx: Context) : LinearLayout(ctx) {
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
     }
 
+    // Tall overlays are capped at 60% of the screen; drag with two fingers to scroll.
+    private var scrolling = false
+    private var lastY = 0f
+
+    override fun onMeasure(w: Int, h: Int) {
+        super.onMeasure(w, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val max = (resources.displayMetrics.heightPixels * 0.6f).toInt()
+        val full = measuredHeight
+        if (full > max) setMeasuredDimension(measuredWidth, max)
+        scrollY = scrollY.coerceIn(0, (full - measuredHeight).coerceAtLeast(0))
+    }
+
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+        val action = e.actionMasked
+        if (action == android.view.MotionEvent.ACTION_DOWN) scrolling = false
+        if (e.pointerCount >= 2) {
+            val y = e.getY(0)
+            if (scrolling && action == android.view.MotionEvent.ACTION_MOVE) {
+                val bottom = if (childCount > 0) getChildAt(childCount - 1).bottom + paddingBottom else height
+                scrollY = (scrollY + (lastY - y).toInt()).coerceIn(0, (bottom - height).coerceAtLeast(0))
+            }
+            scrolling = true
+            lastY = y
+            return true
+        }
+        if (scrolling) return true
+        return super.dispatchTouchEvent(e)
+    }
+
     fun applyStyle(alphaPct: Int, bgColor: Int) {
         background = FalconTheme.statusBg(alphaPct, bgColor)
     }

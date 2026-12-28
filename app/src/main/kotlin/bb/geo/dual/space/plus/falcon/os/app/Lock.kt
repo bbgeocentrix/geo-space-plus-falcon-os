@@ -71,13 +71,36 @@ object Lock {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(72, 72, 72, 72)
-            setBackgroundColor(0xFF080808.toInt())
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF0B1640.toInt(), 0xFF080808.toInt()))
             fun glass(fill: Int) = android.graphics.drawable.GradientDrawable().apply {
                 setColor(fill); cornerRadius = 40f; setStroke(3, 0xFF1FB6FF.toInt())
             }
-            addView(android.widget.ImageView(a).apply { setImageResource(R.drawable.falcon) }, 260, 260)
+            addView(TextClock(a).apply {
+                format12Hour = "h:mm"; format24Hour = "HH:mm"
+                textSize = 64f; gravity = Gravity.CENTER; setTextColor(-1)
+                typeface = android.graphics.Typeface.create("sans-serif-thin", android.graphics.Typeface.NORMAL)
+            }, -1, -2)
+            addView(TextClock(a).apply {
+                format12Hour = "EEEE, d MMMM"; format24Hour = "EEEE, d MMMM"
+                textSize = 15f; gravity = Gravity.CENTER; setTextColor(0xFF8FD8FF.toInt())
+                setPadding(0, 0, 0, 48)
+            }, -1, -2)
+            val logo = android.widget.ImageView(a).apply {
+                setImageResource(R.drawable.falcon)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                clipToOutline = true
+                outlineProvider = object : ViewOutlineProvider() {
+                    override fun getOutline(v: View, o: android.graphics.Outline) = o.setOval(0, 0, v.width, v.height)
+                }
+            }
+            val side = (112 * a.resources.displayMetrics.density).toInt()
+            addView(logo, side, side)
             addView(android.widget.TextView(a).apply {
-                text = "GEO Space"; textSize = 24f; gravity = Gravity.CENTER
+                textSize = 28f; gravity = Gravity.CENTER
+                val title = "GEO Space"
+                for (i in 1..title.length) postDelayed({ text = title.substring(0, i) }, i * 70L)
                 setTextColor(-1); setPadding(0, 32, 0, 48)
             }, -1, -2)
             pin.background = glass(0x221FB6FF); pin.setTextColor(-1); pin.setHintTextColor(0xFF8899AA.toInt())
@@ -85,7 +108,10 @@ object Lock {
             ok.background = glass(0xFF2B4FD8.toInt()); ok.setTextColor(-1)
             addView(pin, -1, -2)
             addView(ok, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = 32 })
-            alpha = 0f; animate().alpha(1f).setDuration(250).start()
+            for (i in 0 until childCount) getChildAt(i).apply {
+                alpha = 0f; translationY = 40f
+                animate().alpha(1f).translationY(0f).setStartDelay(i * 90L).setDuration(350).start()
+            }
         })
         d.setCancelable(false)
         d.setOnKeyListener { _, k, _ ->

@@ -64,7 +64,7 @@ object StatusMetrics {
         "cores" to "CPU load + cores", "bright" to "Screen brightness",
         "sound" to "Media volume", "nettype" to "Network type + signal",
         "uptime" to "Uptime + charge state",
-        "netdelay" to "App network delay (ms)", "refreshrate" to "Display refresh (Hz)",
+        "netdelay" to "Network delay (ms)", "refreshrate" to "Display refresh (Hz)",
         "device" to "Device + Android"
     )
     val FIELD_ICONS = mapOf(
@@ -258,7 +258,7 @@ object StatusMetrics {
             try {
                 val f = File(path)
                 if (!f.canRead()) continue
-                val raw = f.readText().trim()
+                val raw = f.readText().trim().substringBefore('@')
                 if (raw.isEmpty()) continue
                 val parts = raw.split(Regex("\\s+"))
                 if (parts.size >= 2) {
@@ -268,8 +268,8 @@ object StatusMetrics {
                         return "${(busy * 100 / total).toInt()}%"
                 }
                 val n = raw.filter { it.isDigit() || it == '.' }.toFloatOrNull()
-                if (n != null) return "${n.toInt()}%"
-                return raw.take(8)
+                if (n != null) return "${n.toInt().coerceIn(0, 100)}%"
+                continue
             } catch (_: Throwable) {}
         }
         return "—"
@@ -403,7 +403,7 @@ object StatusMetrics {
                 )
                 if (sys >= 0) v = sys / 255f
             }
-            if (v < 0f) "—" else "${(v * 100).toInt()}%"
+            if (v < 0f) "—" else "${(v * 100).toInt().coerceIn(0, 100)}%"
         } catch (_: Throwable) { "—" }
     }
 
@@ -422,6 +422,7 @@ object StatusMetrics {
             val net = cm.activeNetwork ?: return "—"
             val caps = cm.getNetworkCapabilities(net) ?: return "—"
             val kind = when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Mobile"
                 caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
@@ -606,13 +607,24 @@ object StatusMetrics {
         } catch (_: Throwable) { cpuPctCache }
     }
 
+    /** /proc/stat is blocked on newer Android: show average core clock vs max, marked "clk" (not load). */
+    private fun cpuClock(): String {
+        val r = (0 until Runtime.getRuntime().availableProcessors()).mapNotNull { i ->
+            try {
+                val d = "/sys/devices/system/cpu/cpu$i/cpufreq/"
+                File(d + "scaling_cur_freq").readText().trim().toFloat() / File(d + "cpuinfo_max_freq").readText().trim().toFloat()
+            } catch (_: Throwable) { null }
+        }
+        return if (r.isEmpty()) "n/a" else "${(r.average() * 100).toInt()}% clk"
+    }
+
     /** Value text for one field (no icon). */
     fun fieldValue(s: Snapshot, field: String): String = when (field) {
         "fps" -> if (s.fps <= 0) "FPS …" else "${s.fps}"
         "down" -> "${s.downKbS}KB/s"
         "up" -> "${s.upKbS}KB/s"
-        "ping" -> if (s.pingMs < 0) "ping…" else "${s.pingMs}ms"
-        "cpu" -> if (s.cpuPct >= 0) "${s.cpuPct}%" else "load ${s.cpuLoad}"
+        "ping" -> if (s.pingMs < 0) "n/a" else "${s.pingMs}ms"
+        "cpu" -> if (s.cpuPct >= 0) "${s.cpuPct}%" else cpuClock()
         "cputemp" -> s.cpuTempC
         "gpu" -> if (s.gpuPct == "—") "GPU n/a" else s.gpuPct
         "gputemp" -> s.gpuTempC
@@ -629,7 +641,7 @@ object StatusMetrics {
         "sound" -> if (s.sound == "—") "sound n/a" else s.sound
         "nettype" -> if (s.netType == "—") "net n/a" else s.netType
         "uptime" -> if (s.uptime == "—") "uptime n/a" else s.uptime
-        "netdelay" -> if (s.appDelayMs < 0) "delay…" else "${s.appDelayMs}ms"
+        "netdelay" -> if (s.appDelayMs < 0) "n/a" else "${s.appDelayMs}ms"
         "refreshrate" -> s.refreshHz
         "device" -> s.device
         else -> ""

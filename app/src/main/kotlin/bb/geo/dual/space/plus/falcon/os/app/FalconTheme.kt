@@ -1,5 +1,6 @@
 package bb.geo.dual.space.plus.falcon.os.app
 
+import android.graphics.drawable.RippleDrawable
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.app.AlertDialog
@@ -43,12 +44,12 @@ object FalconTheme {
         GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             intArrayOf(
-                withAlpha(0xFF1A237E.toInt(), (0.55f * alpha).toInt()),
-                withAlpha(0xFF080808.toInt(), (0.82f * alpha).toInt())
+                withAlpha(0xFF142257.toInt(), (0.96f * alpha).toInt()),
+                withAlpha(0xFF080808.toInt(), (0.96f * alpha).toInt())
             )
         ).apply {
             cornerRadius = radiusPx
-            setStroke(2, withAlpha(NEON, (0.85f * alpha).toInt()))
+            setStroke(2, withAlpha(NEON, (0.40f * alpha).toInt()))
         }
 
     /** Small control background (gamepad buttons, chips). [pressed] = royal fill. */
@@ -99,10 +100,18 @@ object FalconTheme {
     fun styleDialog(d: AlertDialog) {
         try {
             d.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            // v3.61: enlarge default system dialogs so old small popups are readable.
+            try {
+                val dm = d.context.resources.displayMetrics
+                val w = (dm.widthPixels * 0.90f).toInt()
+                d.window?.setLayout(w, android.view.ViewGroup.LayoutParams.WRAP_CONTENT)
+            } catch (_: Throwable) {}
             // One short entrance animation; nothing loops, to save battery.
             d.window?.decorView?.let { v ->
-                v.alpha = 0f; v.scaleX = 0.94f; v.scaleY = 0.94f
-                v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start()
+                if (FalconFx.on) {
+                    v.alpha = 0f; v.scaleX = 0.94f; v.scaleY = 0.94f
+                    v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start()
+                }
             }
             val root = d.window?.decorView ?: return
             // Panel is the direct child holding the dialog content.
@@ -187,7 +196,9 @@ object FalconTheme {
         val row = LinearLayout(c).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = rowBg()
+            background = RippleDrawable(android.content.res.ColorStateList.valueOf(0x5500BFFF), rowBg(), null)
+            alpha = 0f
+            animate().alpha(1f).setDuration(350).start()
             setPadding(dp(c, 14), dp(c, 12), dp(c, 12), dp(c, 12))
             isClickable = true
             isFocusable = true

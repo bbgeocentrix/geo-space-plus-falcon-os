@@ -166,22 +166,65 @@ open class Main : Activity() {
         setTextColor(color)
         gravity = Gravity.CENTER
         setPadding(dp(4), dp(4), dp(4), dp(4))
+        if (size >= 18f) {
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+            letterSpacing = 0.06f
+            setShadowLayer(dp(8).toFloat(), 0f, 0f, 0x8800BFFF.toInt())
+            FalconFx.on = sp.getInt("power_mode", 1) < 2
+            FalconFx.type(this, s)
+        }
     }
 
-    private fun glass(): Drawable {
-        val g = GradientDrawable(
-            GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0x661a237e, 0x2200bfff, 0x330a0a1a)
-        )
-        g.cornerRadius = dp(20).toFloat()
-        g.setStroke(dp(1), 0x6600bfff)
-        return g
+    private fun netMenu() = pick("Network", arrayOf(
+        "Network tools",
+        "Custom DNS / dual DNS (primary + backup)",
+        "Custom DNS off"
+    )) { w ->
+        when (w) {
+            0 -> network()
+            1 -> askDns()
+            else -> startService(Intent(this, DnsVpn::class.java)) // empty → stop
+        }
     }
+
+    private fun askDns() {
+        val allow = android.net.VpnService.prepare(this)
+        if (allow != null) {
+            FalconTheme.toast(this, "Allow the VPN request, then open Custom DNS again")
+            startActivityForResult(allow, 7711)
+            return
+        }
+        val box = android.widget.EditText(this).apply {
+            setText(sp.getString("dns", "1.1.1.1 8.8.8.8"))
+            hint = "1.1.1.1 8.8.8.8"
+        }
+        FalconTheme.showModern(this) { b ->
+            b.setTitle("Dual DNS (primary + backup IP)").setView(box)
+                .setMessage("Enter 1–2 IPv4 addresses. DNS-only VPN; other traffic and system VPNs stay available.")
+                .setPositiveButton("Start dual DNS") { _, _ ->
+                    val list = box.text.toString().trim().split(Regex("[ ,]+")).filter { it.isNotEmpty() }.take(2)
+                    val ok = list.isNotEmpty() && list.all { ip ->
+                        val p = ip.split(".")
+                        p.size == 4 && p.all { (it.toIntOrNull() ?: -1) in 0..255 }
+                    }
+                    if (ok) {
+                        sp.edit().putString("dns", list.joinToString(" ")).apply()
+                        startService(Intent(this, DnsVpn::class.java).putExtra("dns", list.toTypedArray()))
+                        FalconTheme.toast(this, "Dual DNS on: ${list.joinToString(" + ")}")
+                    } else FalconTheme.toast(this, "Invalid IP address")
+                }.setNegativeButton("Cancel", null)
+        }
+    }
+
+    private fun glass(): Drawable = FalconFx.surface(resources.displayMetrics.density).also { FalconFx.on = sp.getInt("power_mode", 1) < 2 }
 
     private fun column() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(12), dp(16), dp(12), dp(12))
-        setBackgroundColor(BG)
+        background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xFF0E1838.toInt(), BG, BG)
+        )
         // Keep content clear of the camera cut-out.
         if (Build.VERSION.SDK_INT >= 28) setOnApplyWindowInsetsListener { v, insets ->
             val c = insets.displayCutout
@@ -315,6 +358,7 @@ open class Main : Activity() {
         }
         if (ready && !cloneLaunchPending && !isPanel) {
             home()
+            Updates.check(this, false)
             if (!permissionFlowActive && !permissionPromptedThisRun) {
                 Handler(Looper.getMainLooper()).post { checkStartupAccess() }
             }
@@ -378,7 +422,10 @@ open class Main : Activity() {
     private fun grid(cards: List<View>): GridLayout {
         val g = GridLayout(this).apply { columnCount = 4 }
         val w = (resources.displayMetrics.widthPixels - dp(24)) / 4
-        for (v in cards) {
+        for ((n, v) in cards.withIndex()) {
+            if (FalconFx.on) v.alpha = 0f
+            if (FalconFx.on) v.translationY = dp(18).toFloat()
+            v.animate().alpha(1f).translationY(0f).setStartDelay(minOf(n, 15) * 35L).setDuration(260).start()
             val p = GridLayout.LayoutParams().apply {
                 width = w - dp(8)
                 height = dp(100)
@@ -668,7 +715,17 @@ open class Main : Activity() {
                             // (Menu -> Notifications). Clone-posted notifications still
                             // arrive in real time via the engine when notifications are ON.
                             try {
-                                if (sp.getBoolean("launch_notif", false)) Notify.cloneEvent(this, label(a), a.pkg, "Running", icon(a))
+                                // v3.61: apply per-clone dual DNS if configured (DNS-only, no primary routes)
+                            try {
+                                val cdns = sp.getString("clone_dns_${a.key}", null)
+                                    ?.trim()?.split(Regex("[ ,]+"))?.filter { it.isNotEmpty() }?.take(2)
+                                if (!cdns.isNullOrEmpty()) {
+                                    startService(Intent(this, DnsVpn::class.java).putExtra("dns", cdns.toTypedArray()))
+                                }
+                            } catch (_: Throwable) {}
+                            // Always surface launch as clone notification when master switch is on
+                            if (sp.getBoolean("launch_notif", true) && Notify.isOn(this))
+                                Notify.cloneEvent(this, label(a), a.pkg, "Running", icon(a))
                             } catch (_: Throwable) {}
                             var started = BlackBoxCore.get().launchApk(a.pkg, a.userId)
                             if (!started) {
@@ -1042,31 +1099,56 @@ open class Main : Activity() {
         showGlass(d, box)
     }
 
-    private fun showGlass(d: Dialog, content: View) {
+    private fun showGlass(d: Dialog, content: View, wide: Boolean = false) {
+        // v3.61: bigger modern glass popups (app info / sheets / old-UI pages).
         d.setContentView(ScrollView(this).apply {
             background = GradientDrawable().apply {
                 setColor(0xf2080808.toInt())
                 cornerRadius = dp(24).toFloat()
                 setStroke(dp(1), NEON)
             }
+            isFillViewport = true
             addView(content)
         })
         d.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(0))
         d.show()
+        try {
+            val dm = resources.displayMetrics
+            val w = (dm.widthPixels * if (wide) 0.94f else 0.88f).toInt()
+            val h = (dm.heightPixels * if (wide) 0.78f else 0.72f).toInt()
+            d.window?.setLayout(w, h)
+            d.window?.setGravity(Gravity.CENTER)
+        } catch (_: Throwable) {}
+        // Entrance animation (respects FalconFx / battery saver).
+        try {
+            if (FalconFx.on) {
+                d.window?.decorView?.let { v ->
+                    v.alpha = 0f; v.scaleX = 0.94f; v.scaleY = 0.94f
+                    v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start()
+                }
+            }
+        } catch (_: Throwable) {}
     }
 
     private fun appInfo(a: VApp) {
         val d = Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar)
-        val stats = text("Measuring…", 14f, -1)
+        val stats = text("Measuring…", 15f, -1).apply {
+            setLineSpacing(0f, 1.25f)
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+        }
         fun measure() = Thread {
             val report = try {
                 val mb = { n: Long -> "%.1f MB".format(n / 1048576.0) }
+                val tip = Compat.crashTip(a.pkg)
                 "Package: ${a.pkg}\n" +
+                    "Space: ${a.userId + 1}\n" +
                     "App files: ${mb(AppTools.codeSize(a))}\nData: ${mb(AppTools.dataSize(a))}\n" +
                     "Cache: ${mb(AppTools.cacheSize(a))}\nShared / OBB: ${mb(AppTools.externalSize(a))}\n" +
                     "Internet block: ${if (sp.getBoolean("netblock_${a.key}", false)) "ON" else "OFF"}\n" +
                     "Root flag: ${if (sp.getBoolean("root_${a.key}", false)) "ON" else "OFF"}\n" +
-                    AppTools.usage(a.pkg)
+                    "Clone DNS: ${sp.getString("clone_dns_${a.key}", "")?.ifBlank { "default (host)" } ?: "default"}\n" +
+                    AppTools.usage(a.pkg) +
+                    (if (tip.isNotBlank()) "\n\nCompatibility tip:\n$tip" else "")
             } catch (t: Throwable) {
                 App.logThrowable("App info failed", t)
                 "Could not read app info."
@@ -1075,21 +1157,73 @@ open class Main : Activity() {
         }.start()
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(16), dp(16), dp(16))
+            setPadding(dp(20), dp(20), dp(20), dp(20))
             addView(appHeader(a))
+            addView(text("App info", 18f, NEON).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(4), 0, dp(8))
+            })
             addView(stats)
             addView(button("cache", "Clear cache") {
                 Thread { AppTools.clearCache(a); measure() }.start()
-            })
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
             addView(button("data", "Clear data") {
                 confirm("Clear all data of ${label(a)}?") {
                     BlackBoxCore.get().clearPackage(a.pkg, a.userId)
                     measure()
                 }
             }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            addView(button("dns", "Clone DNS (dual)") {
+                askCloneDns(a)
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
         }
-        showGlass(d, box)
+        showGlass(d, box, wide = true)
         measure()
+    }
+
+    /** Per-clone dual DNS (primary+backup). DNS-only VPN — no primary traffic routes. */
+    private fun askCloneDns(a: VApp) {
+        val allow = android.net.VpnService.prepare(this)
+        if (allow != null) {
+            FalconTheme.toast(this, "Allow VPN once, then open Clone DNS again")
+            startActivityForResult(allow, 7711)
+            return
+        }
+        val key = "clone_dns_${a.key}"
+        val box = android.widget.EditText(this).apply {
+            setText(sp.getString(key, sp.getString("dns", "1.1.1.1 8.8.8.8")))
+            hint = "1.1.1.1 8.8.8.8"
+        }
+        FalconTheme.showModern(this) { b ->
+            b.setTitle("Clone DNS — ${label(a)}")
+                .setMessage("Dual DNS for this clone session. DNS-only (no traffic redirect on primary device). Leave empty to clear.")
+                .setView(box)
+                .setPositiveButton("Apply dual DNS") { _, _ ->
+                    val list = box.text.toString().trim().split(Regex("[ ,]+")).filter { it.isNotEmpty() }.take(2)
+                    if (list.isEmpty()) {
+                        sp.edit().remove(key).apply()
+                        FalconTheme.toast(this, "Clone DNS cleared")
+                        return@setPositiveButton
+                    }
+                    val ok = list.all { ip ->
+                        val p = ip.split(".")
+                        p.size == 4 && p.all { (it.toIntOrNull() ?: -1) in 0..255 }
+                    }
+                    if (!ok) {
+                        FalconTheme.toast(this, "Invalid IP")
+                        return@setPositiveButton
+                    }
+                    sp.edit().putString(key, list.joinToString(" ")).apply()
+                    startService(Intent(this, DnsVpn::class.java).putExtra("dns", list.toTypedArray()))
+                    FalconTheme.toast(this, "Dual DNS on for ${label(a)}: ${list.joinToString(" + ")}")
+                }
+                .setNeutralButton("Clear") { _, _ ->
+                    sp.edit().remove(key).apply()
+                    startService(Intent(this, DnsVpn::class.java))
+                    FalconTheme.toast(this, "DNS VPN stopped")
+                }
+                .setNegativeButton("Cancel", null)
+        }
     }
 
     // ---------- top-right quick menu ----------
@@ -1210,6 +1344,30 @@ open class Main : Activity() {
     /** New apps always go into the single main space. Older clones in other spaces still show. */
     private fun chooseSpace(then: (Int) -> Unit) = then(0)
 
+    /** Clone an app store that is already on this phone. Stores may need services the engine cannot provide. */
+    private fun appStores() {
+        if (!App.engineReady) return msg("Virtual engine unavailable", App.engineError ?: "Check the Crash log.")
+        val known = listOf(
+            "Google Play Store" to "com.android.vending",
+            "Huawei AppGallery" to "com.huawei.appmarket",
+            "OPPO App Market" to "com.heytap.market",
+            "OPPO App Market (older)" to "com.oppo.market",
+            "Xiaomi GetApps" to "com.xiaomi.mipicks",
+            "Xiaomi App Store (China)" to "com.xiaomi.market",
+            "Samsung Galaxy Store" to "com.sec.android.app.samsungapps",
+            "vivo App Store" to "com.vivo.appstore",
+            "F-Droid" to "org.fdroid.fdroid",
+            "Aurora Store" to "com.aurora.store",
+            "Aptoide" to "cm.aptoide.pt"
+        )
+        val found = known.filter { packageManager.getLaunchIntentForPackage(it.second) != null }
+        if (found.isEmpty()) return msg("App stores", "No supported store was found on this phone. Get F-Droid from f-droid.org, then open this again.")
+        pick("Clone a store", Array(found.size) { found[it].first }) { i ->
+            val (name, pkg) = found[i]
+            work(name) { BlackBoxCore.get().installPackageAsUser(pkg, 0) }
+        }
+    }
+
     private fun installed() {
         if (!App.engineReady) return msg("Virtual engine unavailable", App.engineError ?: "Check the Crash log.")
         AppPicker.show(this) { picked ->
@@ -1220,13 +1378,14 @@ open class Main : Activity() {
                         var need = File(app.info.sourceDir).length()
                         app.info.splitSourceDirs?.forEach { need += File(it).length() }
                         if (AppTools.totalUsed(this) + need > limit()) throw java.io.IOException("Storage limit reached")
+                        val updating = AppTools.list().any { it.pkg == app.info.packageName }
                         val r = BlackBoxCore.get().installPackageAsUser(app.info.packageName, space)
                         if (r.success) {
                             // v3.34: re-clone links previously saved files/data.
                             try { Store.restorePreservedFiles(this, app.info.packageName, space) } catch (_: Throwable) {}
                             try {
                                 runOnUiThread {
-                                    FalconTheme.toast(this, "✓ ${app.label} cloned to Falcon OS", true)
+                                    FalconTheme.toast(this, if (updating) "✓ ${app.label} updated" else "✓ ${app.label} cloned to Falcon OS", true)
                                 }
                             } catch (_: Throwable) {}
                         }
@@ -1479,7 +1638,7 @@ open class Main : Activity() {
         val tint = when (iconName) {
             "bolt", "perf", "boot" -> 0xffffc107.toInt()
             "kill", "crash", "record" -> 0xffff5252.toInt()
-            "lock", "applock", "privatevault", "perm" -> 0xffffd54f.toInt()
+            "lock", "applock", "privatevault", "perm", "access" -> 0xffffd54f.toInt()
             "disk", "storage", "foldergeo", "shared", "cache", "data" -> 0xff69f0ae.toInt()
             "net", "debug", "intent", "export" -> 0xff40c4ff.toInt()
             "sound", "notif", "overlay" -> 0xffb388ff.toInt()
@@ -1487,6 +1646,9 @@ open class Main : Activity() {
             else -> 0xff00bfff.toInt()
         }
         return FalconTheme.settingRow(this, ic, title, info, tint, click).apply {
+            if (FalconFx.on) alpha = 0f
+            if (FalconFx.on) translationX = dp(24).toFloat()
+            animate().alpha(1f).translationX(0f).setDuration(280).start()
             val lp = LinearLayout.LayoutParams(-1, -2).apply {
                 leftMargin = dp(2); rightMargin = dp(2); topMargin = dp(5); bottomMargin = dp(5)
             }
@@ -1497,6 +1659,9 @@ open class Main : Activity() {
     /** Short info line shown under each Control Center setting name. */
     private fun menuInfo(iconName: String, title: String): String = when (iconName) {
         "clone" -> "Clone phone apps into Falcon OS spaces"
+        "exeipa" -> "Open or remove imported files"
+        "floatsize" -> "Size of the floating button"
+        "reminder" -> "Show or hide update prompts"
         "importfile" -> "Import APK / APKS / XAPK / APKM files"
         "autoin" -> "Scan GEO-Space folders and auto-import"
         "multi" -> "Run the same clone in several spaces"
@@ -1519,6 +1684,7 @@ open class Main : Activity() {
         "shot" -> "Screenshot of the running clone"
         "record" -> "Record the running clone"
         "perm" -> "Permissions Falcon OS needs"
+        "access" -> "Special access setup"
         "boot" -> "Start Falcon OS automatically at boot"
         "engine" -> "Falcon OS engine state and launch modes"
         "info" -> "Device and Falcon OS version info"
@@ -1550,13 +1716,13 @@ open class Main : Activity() {
             // Clone refresh/reclone remains available from per-clone controls.
             // v3.35: host Controls settings (clone update/remove + gamepad defaults).
             Triple("gamectrl", "App controls", { controlsSettings() }),
-            Triple("style", "Float button size", {
+            Triple("floatsize", "Float button size", {
                 pick("Float button size", arrayOf("Small", "Medium", "Large")) {
                     sp.edit().putInt("bubble_size", it).apply()
                     FalconTheme.toast(this, "Turn the float button off and on to apply")
                 }
             }),
-            Triple("importfile", "Imported EXE / IPA (open / remove)", { importedAddonFilesMenu() }),
+            Triple("exeipa", "Imported EXE / IPA (open / remove)", { importedAddonFilesMenu() }),
             Triple("task", "Task manager", { taskManager() }),
             // Google Play removed fully — installs use engine / APK import only
             Triple("foldergeo", "GEO folder", { folder() }),
@@ -1568,22 +1734,26 @@ open class Main : Activity() {
             Triple("intent", "Intents", { intentsScreen() }),
             Triple("rotate", "Rotate", { orientation() }),
             Triple("sound", "Sound", { sound() }),
-            Triple("net", "Network", { network() }),
+            Triple("net", "Network", { netMenu() }),
             Triple("notif", "Notifications", { notificationsSettings() }),
             Triple("display", "Display", { go(Settings.ACTION_DISPLAY_SETTINGS) }),
             Triple("device", "Device settings", { go(Settings.ACTION_SETTINGS) }),
             Triple("bubble", "Float button", { floating() }),
             Triple("shot", "Screenshot", { shot() }),
             Triple("record", "Record", { record() }),
-            Triple("perm", "Permissions", { accessSummary() }),
+            Triple("access", "Special access", { accessSummary() }),
             Triple("boot", "Boot start", { toggleBootAutoStart() }),
             Triple("engine", "Engine", { engines() }),
             Triple("info", "Device info", { deviceInfo() }),
+            Triple("store", "App stores", { appStores() }),
+            Triple("update", "Check for updates", { Updates.check(this, true) }),
+            Triple("reminder", "Update reminder on / off", { Updates.toggle(this) }),
             Triple("crash", "Crash log", { msg("Last 30 lines", App.read(File(App.dir, "log.txt"))) }),
             Triple("export", "Export report", { shareDiagnostics() }),
             Triple("shared", "Shared Folder", { openSharedFolder() }),
             Triple("privatevault", "Private Storage", { openPrivateStorage() }),
             Triple("hidden", "Hidden apps", { showHiddenApps() }),
+            Triple("perm", "Permissions", { Permissions.show(this) }),
             Triple("applock", "App lock", { Lock.setup(this) }),
             Triple("kill", "Kill all apps", { killAllApps() }),
             Triple("cache", "Clear all cache", { clearAllCache() }),
@@ -1623,14 +1793,13 @@ open class Main : Activity() {
         val items = menuItems()
         val box = column()
         val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(text("FALCON CONTROL CENTER", 18f, -1), LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(text("SETTINGS", 18f, -1), LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(text("✕", 24f, -1).apply {
             background = glass()
             contentDescription = "Close"
             setOnClickListener { d.dismiss() }
         }, dp(44), dp(44))
         box.addView(header)
-        box.addView(text("Settings", 13f, NEON).apply { gravity = Gravity.START })
         for ((i, s, f) in items) {
             box.addView(settingRow(i, s, menuInfo(i, s)) { d.dismiss(); f() })
         }
@@ -2504,11 +2673,20 @@ open class Main : Activity() {
             val max = sizes.firstOrNull()?.second?.coerceAtLeast(1L) ?: 1L
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
-                if (sizes.isEmpty()) return@runOnUiThread msg("Storage usage", "No clones yet")
-                val rows = sizes.map { (a, n) ->
-                    "${label(a)} • Space ${a.userId + 1}\n" + "█".repeat((n * 12 / max).toInt().coerceAtLeast(1)) + "  ${n / 1048576} MB"
+                                val rows = sizes.map { (a, n) ->
+                    "${StorageChart.dots[sizes.indexOfFirst { it.first === a } % StorageChart.dots.size]} ${label(a)} • Space ${a.userId + 1}\n" + "█".repeat((n * 12 / max).toInt().coerceAtLeast(1)) + "  ${n / 1048576} MB"
                 }
-                pick("Total ${sizes.sumOf { it.second } / 1048576} MB - tap to clear", rows.toTypedArray()) { i ->
+                val panel = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundColor(0xFF080808.toInt())
+                    addView(StorageChart(this@Main, sizes.map { it.second }), -1, -2)
+                }
+                val builder = android.app.AlertDialog.Builder(this).setCustomTitle(panel)
+                    .setItems((rows + "Falcon OS cache - tap to clear").toTypedArray()) { _, i ->
+                    if (i == sizes.size) {
+                        Thread { cacheDir.listFiles()?.forEach { it.deleteRecursively() } }.start()
+                        return@setItems
+                    }
                     val a = sizes[i].first
                     pick(label(a), arrayOf("Clear cache", "Clear all data")) { w ->
                         val clear = {
@@ -2522,6 +2700,7 @@ open class Main : Activity() {
                         if (w == 0) clear() else confirm("Delete all data of ${label(a)}?") { clear() }
                     }
                 }
+                FalconTheme.styleDialog(builder.show())
             }
         }.start()
     }

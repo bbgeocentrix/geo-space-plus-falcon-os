@@ -104,4 +104,33 @@ object Compat {
             false
         }
     }
+
+    /**
+     * v3.61: practical tips for apps that often crash inside virtual engines
+     * (Play Services checks, anti-cheat, WebView, modded clients).
+     */
+    fun crashTip(pkg: String): String {
+        val p = pkg.lowercase()
+        return when {
+            "com.facebook.lite" in p || "facebook.lite" in p ->
+                "Facebook Lite: enable Web page fix, use Safe mode if black screen. WebView provider must be installed on the phone."
+            "meetube" in p || "me.tube" in p || "vanced" in p || "microg" in p ||
+                "com.google.android.youtube" in p || "youtube" in p && "music" !in p ->
+                "YouTube / Vanced / MicroG / MeTube: install MicroG only if the mod requires it; try Web page fix + Safe mode. Play Services is not bundled — use a MicroG clone if needed."
+            "freefire" in p || "garena" in p || "ffmax" in p || "free.fire" in p ->
+                "Free Fire / Max: anti-cheat may block virtual environments. Safe mode ON, lower DPI, clear data once. Play Store / GMS not required by Falcon OS host."
+            "pubg" in p || "tencent.ig" in p || "bgmi" in p || "flash" in p && "pubg" in p ->
+                "PUBG / BGMI / Flash: anti-cheat is strict in clones. Safe mode, stop other overlays, match phone ABI. May still refuse virtual space."
+            "blood" in p && "strike" in p || "netease.party" in p || "bloodstrike" in p ->
+                "Blood Strike: try Safe mode + default DPI; clear cache after updates."
+            "vending" in p || "play.store" in p || "com.android.vending" in p ->
+                "Play Store clone: Falcon OS does not embed Play Services. Store may crash or show errors — use Aurora / F-Droid in Modules or sideload APKs."
+            "gms" in p || "com.google.android.gms" in p || "play.services" in p ->
+                "Play Services / MicroG: host does not auto-install GMS. Install a MicroG APK as a clone only if a mod requires it; keep Safe mode available."
+            "mod" in p || p.endsWith(".mod") ->
+                "Mod APK/game: signature and integrity checks often fail in virtual space. Safe mode + Web page fix; re-import after phone update."
+            else -> ""
+        }
+    }
+
 }
