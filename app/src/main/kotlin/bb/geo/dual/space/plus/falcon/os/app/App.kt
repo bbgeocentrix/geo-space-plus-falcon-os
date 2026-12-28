@@ -2,6 +2,7 @@ package bb.geo.dual.space.plus.falcon.os.app
 
 import android.app.Application
 import android.content.Context
+import android.net.wifi.WifiManager
 import android.util.Log
 import top.niunaijun.blackbox.BlackBoxCore
 import top.niunaijun.blackbox.app.configuration.ClientConfiguration
@@ -41,6 +42,46 @@ class App : Application() {
         fun logThrowable(what: String, t: Throwable) = log("$what: ${Log.getStackTraceString(t)}")
     }
 
+    /** Low-latency Wi-Fi lock for "Fast loading" (fast_net pref). */
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
+
+    /**
+     * Acquire or release Wi-Fi + multicast locks based on SharedPreferences
+     * key "fast_net" (default true). Called from Main when the user toggles
+     * Fast loading, and once at startup so the lock matches the saved pref.
+     */
+    @Suppress("DEPRECATION")
+    fun refreshFastNetworkLocks() {
+        try {
+            val on = getSharedPreferences("s", Context.MODE_PRIVATE)
+                .getBoolean("fast_net", true)
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                ?: return
+            if (on) {
+                if (wifiLock == null) {
+                    wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "GEO-Space:FastNet")
+                        .apply { setReferenceCounted(false); acquire() }
+                } else if (wifiLock?.isHeld != true) {
+                    wifiLock?.acquire()
+                }
+                if (multicastLock == null) {
+                    multicastLock = wm.createMulticastLock("GEO-Space:FastNetMC")
+                        .apply { setReferenceCounted(false); acquire() }
+                } else if (multicastLock?.isHeld != true) {
+                    multicastLock?.acquire()
+                }
+            } else {
+                try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Throwable) {}
+                wifiLock = null
+                try { if (multicastLock?.isHeld == true) multicastLock?.release() } catch (_: Throwable) {}
+                multicastLock = null
+            }
+        } catch (t: Throwable) {
+            logThrowable("refreshFastNetworkLocks", t)
+        }
+    }
+
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         host = base
@@ -72,6 +113,7 @@ class App : Application() {
             override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
             override fun onActivityDestroyed(a: android.app.Activity) {}
         })
+        try { refreshFastNetworkLocks() } catch (_: Throwable) {}
         if (!engineAttached) return
         try {
             BlackBoxCore.get().doCreate()
