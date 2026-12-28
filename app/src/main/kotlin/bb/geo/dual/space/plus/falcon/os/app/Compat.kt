@@ -66,6 +66,7 @@ object Compat {
             appendLine("Phone: Android API ${Build.VERSION.SDK_INT}, ${Build.SUPPORTED_ABIS.joinToString()}")
             appendLine("Memory page: ${page / 1024} KB")
             appendLine("WebView on this phone: ${webViewProvider(c)}")
+            appendLine("Google Play services: ${try { c.packageManager.getPackageInfo("com.google.android.gms", 0).versionName ?: "installed" } catch (_: Throwable) { "not installed / unavailable (device service, not bundled)" }}")
             appendLine("App CPU libraries: ${if (abis.isEmpty()) "none found" else abis.joinToString()}")
             a.info.sourceDir?.let { p -> tooNew(c, p)?.let { appendLine(it) } }
             if (page > 4096 && small > 0) appendLine("$small libraries are not 16 KB aligned. This app may crash on this phone.")

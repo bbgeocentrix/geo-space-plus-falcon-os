@@ -34,7 +34,7 @@ object StatusMetrics {
     @Volatile private var pingAt = 0L
 
     // ---- user config (App.dir files, shared by both overlays) ----
-    fun lines(): Int = App.read(File(App.dir, "status_lines.txt")).toIntOrNull()?.coerceIn(1, 20) ?: 4
+    fun lines(): Int = App.read(File(App.dir, "status_lines.txt")).toIntOrNull()?.coerceIn(1, 40) ?: 4
     fun alphaPct(): Int = App.read(File(App.dir, "status_alpha_default.txt")).toIntOrNull()?.coerceIn(5, 100) ?: 55
     fun textColor(): Int = try {
         App.read(File(App.dir, "status_text_color.txt")).trim().toInt()
@@ -636,13 +636,13 @@ object StatusMetrics {
     }
 
     /**
-     * Group enabled fields into at most [Snapshot.lines] rows (1..20).
+     * Group enabled fields into at most [Snapshot.lines] rows (1..40).
      * Row 1 is always FPS+net+ping when enabled; app name goes last when
      * many lines are requested. Returns field lists per row.
      */
     fun buildRows(s: Snapshot): List<List<String>> {
         val fields = enabledFields()
-        val want = s.lines.coerceIn(1, 20)
+        val want = s.lines.coerceIn(1, 40)
         if (fields.isEmpty()) return listOf(emptyList())
         if (want >= fields.size) return fields.map { listOf(it) }
         // Chunk evenly into `want` rows.

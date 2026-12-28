@@ -76,6 +76,11 @@ object Importer {
     }
 
     fun install(c: Context, uri: Uri, userId: Int, room: Long): InstallResult {
+        val sourceName = uri.toString().substringBefore('?').lowercase()
+        if (sourceName.endsWith(".exe"))
+            throw IOException("EXE is a Windows program and cannot run in Android GEO-Space.")
+        if (sourceName.endsWith(".ipa"))
+            throw IOException("IPA is an iOS package and cannot run in Android GEO-Space.")
         // A new folder per import: the engine caches CPU checks by file path.
         val dir = File(c.cacheDir, "imp_${System.nanoTime()}").apply { mkdirs() }
         try {

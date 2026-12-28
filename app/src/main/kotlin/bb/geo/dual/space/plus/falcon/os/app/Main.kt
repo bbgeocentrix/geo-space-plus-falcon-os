@@ -78,7 +78,7 @@ open class Main : Activity() {
         private const val OPEN = "bb.geo.OPEN_CLONE"
         private const val REQ_ADDON_APK = 8
         /** Titles of menuItems(), shown in the floating button list. */
-        val SETTINGS = arrayOf("Clone apps", "Import files", "Multi run", "Update clones", "Task manager", "GEO folder", "Storage", "OS style", "Sort apps", "Power mode", "Performance", "Rotate", "Sound", "Network", "Notifications", "Intents", "Display", "Device settings", "Record", "Permissions", "Boot start", "Engine", "Device info", "Crash log", "Export report", "App lock", "Kill all apps", "Clear all cache", "Clear all data", "Status", "Minimize", "Shared Folder", "Private Storage", "Hidden apps")
+        val SETTINGS = arrayOf("Clone apps", "Import files", "Multi run", "Task manager", "GEO folder", "Storage", "OS style", "Sort apps", "Power mode", "Performance", "Rotate", "Sound", "Network", "Notifications", "Intents", "Display", "Device settings", "Record", "Permissions", "Boot start", "Engine", "Device info", "Crash log", "Export report", "App lock", "Kill all apps", "Clear all cache", "Clear all data", "Status", "Minimize", "Shared Folder", "Private Storage", "Hidden apps")
     }
 
     override fun onCreate(b: Bundle?) {
@@ -527,7 +527,7 @@ open class Main : Activity() {
         val hiddenCount = try { cache.count { sp.getBoolean("hide_${it.first.key}", false) } } catch (_: Throwable) { 0 }
         lockRow.addView(lockCard("Shared Folder", lockOn) { openSharedFolder() },
             LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
-        lockRow.addView(lockCard("Hides${if (hiddenCount > 0) " ($hiddenCount)" else ""}", true) { showHiddenApps() },
+        lockRow.addView(lockCard("Hides${if (hiddenCount > 0) " ($hiddenCount)" else ""}", Lock.isOn(this)) { showHiddenApps() },
             LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
         lockRow.addView(lockCard("Private Storage", true) { openPrivateStorage() },
             LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
@@ -564,7 +564,7 @@ open class Main : Activity() {
                         val names = old.take(3).joinToString(", ") { label(it) }
                         runOnUiThread {
                             if (!isFinishing && !isDestroyed) {
-                                FalconTheme.toast(this, "Update available: $names — Menu → Update clones", true)
+                                FalconTheme.toast(this, "Update available: $names — open clone controls to refresh", true)
                             }
                         }
                     }
@@ -835,7 +835,8 @@ open class Main : Activity() {
             if (GameTools.cfg(a.pkg, "nowebfix").exists()) "Web page fix: OFF" else "Web page fix: ON",
             if (sp.getBoolean("pin_${a.key}", false)) "Unpin from top" else "Pin to top",
             "Compatibility check",
-            "Move to folder"
+            "Move to folder",
+            "Refresh / reclone this app"
         )
         appSheet(a, items) { w ->
             try {
@@ -932,12 +933,27 @@ open class Main : Activity() {
                         runOnUiThread { if (!isFinishing) msg(name, r) }
                     }.start()
                     22 -> moveToFolder(a)
+                    23 -> refreshClone(a, name)
                 }
             } catch (t: Throwable) {
                 App.logThrowable("App menu failed: ${a.pkg}", t)
                 msg("Error", t.message ?: t.javaClass.simpleName)
             }
         }
+    }
+
+    /** Refresh only the selected clone; keeps the global update card removed. */
+    private fun refreshClone(a: VApp, name: String) {
+        if (!App.engineReady) return msg("Virtual engine unavailable", App.engineError ?: "Check the Crash log.")
+        batch("Refresh $name", listOf(name to {
+            try { BlackBoxCore.get().stopPackage(a.pkg, a.userId) } catch (_: Throwable) {}
+            val result = BlackBoxCore.get().installPackageAsUser(a.pkg, a.userId)
+            if (result.success) {
+                try { Store.syncObbToEngine(this, a.pkg, a.userId) } catch (_: Throwable) {}
+                runOnUiThread { FalconTheme.toast(this, "✓ Refreshed: $name", true) }
+            }
+            result
+        }))
     }
 
     /** Per-clone permission on/off list (prefs + engine where available). */
@@ -1482,7 +1498,6 @@ open class Main : Activity() {
         "importfile" -> "Import APK / APKS / XAPK / APKM files"
         "autoin" -> "Scan GEO-Space folders and auto-import"
         "multi" -> "Run the same clone in several spaces"
-        "update" -> "Refresh clones from the phone copies"
         "gamectrl" -> "Clone tools + status overlay defaults"
         "task" -> "Running clones and device RAM"
         "foldergeo" -> "GEO-Space folders and import counts"
@@ -1518,6 +1533,8 @@ open class Main : Activity() {
         "overlay" -> "In-game status overlay lines and colours"
         "addon" -> "Winlator / Vectras / Shizuku and imported files"
         "debug" -> "Wireless debugging for Shizuku"
+        "translate" -> "English / Sinhala UI preference"
+        "tune" -> "Extra performance, live-update and animation controls"
         "minimize" -> "Send Falcon OS to the background"
         else -> title
     }
@@ -1528,7 +1545,7 @@ open class Main : Activity() {
             Triple("importfile", "Import files", { chooseFiles() }),
             Triple("autoin", "Auto import GEO-Space", { AutoImport.scan(this); FalconTheme.toast(this, "Scanning GEO-Space folders…") }),
             Triple("multi", "Multi run", { multiRun() }),
-            Triple("update", "Update clones", { updateClones() }),
+            // Clone refresh/reclone remains available from per-clone controls.
             // v3.35: host Controls settings (clone update/remove + gamepad defaults).
             Triple("gamectrl", "Controls settings", { controlsSettings() }),
             Triple("task", "Task manager", { taskManager() }),
@@ -1566,6 +1583,8 @@ open class Main : Activity() {
             Triple("overlay", "Status overlay settings", { statusOverlaySettings() }),
             Triple("addon", "Add-on modules", { modulesMenu() }),
             Triple("debug", "Wireless debug / Shizuku", { Modules.wirelessDebug(this) }),
+            Triple("translate", "Language / Translation", { languageSettings() }),
+            Triple("tune", "Advanced options", { advancedSettings() }),
             Triple("minimize", "Minimize", { if (isPanel) finish() else moveTaskToBack(true); Unit })
         )
 
@@ -1876,7 +1895,7 @@ open class Main : Activity() {
     private fun showStatus() = busy("Falcon-Os status") { AppTools.status(this) }
 
     private fun statusOverlaySettings() {
-        // v3.31 full status-overlay customization: 1-20 lines, mid/full
+        // v3.31 full status-overlay customization: 1-40 lines, mid/full
         // transparency, text + background colors, font size, icons on/off,
         // field multi-select, field order, auto-overlay. Nothing removed:
         // gamepad opacity/size and reset-positions stay below.
@@ -1901,8 +1920,8 @@ open class Main : Activity() {
         }
 
         // Lines 1-20
-        val lineLabel = lbl("Lines: $lines0 (1–20)")
-        val lineBar = seek(19, lines0 - 1) { lineLabel.text = "Lines: ${it + 1} (1–20)" }
+        val lineLabel = lbl("Lines: $lines0 (1–40)")
+        val lineBar = seek(39, lines0 - 1) { lineLabel.text = "Lines: ${it + 1} (1–40)" }
         box.addView(lineLabel); box.addView(lineBar)
 
         // Background transparency 5-95 (25 = mid, 55 default, 75 solid-ish, tap = full black)
@@ -2052,6 +2071,40 @@ open class Main : Activity() {
             .setNegativeButton("Close", null).show())
     }
 
+    private fun languageSettings() {
+        val current = sp.getString("ui_language", "English") ?: "English"
+        val choices = arrayOf("English", "සිංහල (Sinhala)")
+        val checked = if (current.startsWith("සි")) 1 else 0
+        FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("Language / භාෂාව")
+            .setSingleChoiceItems(choices, checked) { d, which ->
+                sp.edit().putString("ui_language", choices[which]).apply()
+                d.dismiss()
+                FalconTheme.toast(this, if (which == 0) "English selected" else "සිංහල තෝරා ඇත — restart GEO Space to apply", true)
+            }
+            .setMessage("Translation preference is synchronized across the GEO-Space settings screens.")
+            .setNegativeButton("Close", null).show())
+    }
+
+    private fun advancedSettings() {
+        val labels = arrayOf(
+            "Live update checks: ${if (sp.getBoolean("live_updates", true)) "ON" else "OFF"}",
+            "Smooth animations: ${if (sp.getBoolean("smooth_ui", true)) "ON" else "OFF"}",
+            "Battery-aware refresh: ${if (sp.getBoolean("battery_refresh", true)) "ON" else "OFF"}",
+            "Status overlay settings",
+            "Power mode"
+        )
+        FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("Advanced options")
+            .setItems(labels) { _, which ->
+                when (which) {
+                    0 -> { val v = !sp.getBoolean("live_updates", true); sp.edit().putBoolean("live_updates", v).apply(); FalconTheme.toast(this, "Live update checks ${if (v) "ON" else "OFF"}") }
+                    1 -> { val v = !sp.getBoolean("smooth_ui", true); sp.edit().putBoolean("smooth_ui", v).apply(); FalconTheme.toast(this, "Smooth animations ${if (v) "ON" else "OFF"}") }
+                    2 -> { val v = !sp.getBoolean("battery_refresh", true); sp.edit().putBoolean("battery_refresh", v).apply(); FalconTheme.toast(this, "Battery-aware refresh ${if (v) "ON" else "OFF"}") }
+                    3 -> statusOverlaySettings()
+                    4 -> mode()
+                }
+            }.setNegativeButton("Close", null).show())
+    }
+
     private fun modulesMenu() {
         val lines = Modules.statusLines(this)
         val titles = Modules.ADDONS.map { a ->
@@ -2060,7 +2113,7 @@ open class Main : Activity() {
                 else if (pkg != null) " ✓ already installed"
                 else " — not installed (tap = open, Get add-on below = download)"
         }.toTypedArray() + arrayOf(
-            "Imported files (EXE / ISO / IPA) — open / remove",
+            "Imported multi-OS files — open / remove",
             "Get add-on… (official download / install picked APK)"
         )
         val dlg = AlertDialog.Builder(this).setTitle("Add-on modules")
@@ -2080,17 +2133,19 @@ open class Main : Activity() {
     private fun getAddonMenu() {
         val items = arrayOf(
             "Winlator (EXE / Windows) — official download page",
-            "Vectras VM (ISO) — official download page",
-            "IPA runner — why there is no inbuilt runner",
+            "Linux runner (Termux / userspace) — official download page",
+            "Vectras VM (ISO / disk image) — official download page",
+            "IPA / macOS packages — compatibility explanation",
             "Shizuku — official page",
             "Install a picked add-on APK… (system installer confirms)"
         )
         pick("Get add-on", items) { w ->
             when (w) {
                 0 -> Modules.getAddon(this, "winlator")
-                1 -> Modules.getAddon(this, "vectras")
-                2 -> msg("IPA runner", Modules.needLine("ipa") + "\n\nResearched v3.41: modern IPA files are iOS binaries and cannot run natively on Android; tools like touchHLE only cover very old iOS games. GEO-Space keeps IPA files in GEO-Space/Apps/IPA and hands them to an installed IPA-runtime add-on when one exists.")
-                3 -> Modules.getAddon(this, "shizuku")
+                1 -> Modules.getAddon(this, "linux")
+                2 -> Modules.getAddon(this, "vectras")
+                3 -> msg("IPA / macOS packages", Modules.needLine("ipa") + "\n\n" + Modules.needLine("macos") + "\n\nGEO-Space stages these files but does not claim to execute Apple frameworks on Android.")
+                4 -> Modules.getAddon(this, "shizuku")
                 else -> startActivityForResult(
                     Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/vnd.android.package-archive")
                         .addCategory(Intent.CATEGORY_OPENABLE), REQ_ADDON_APK
@@ -2107,7 +2162,7 @@ open class Main : Activity() {
     private fun importedAddonFilesMenu() {
         val files = Modules.importedAddonFiles(this)
         if (files.isEmpty()) {
-            msg("Imported files", "No imported EXE / ISO / IPA files yet.\n\nPut files in GEO-Space/Apps/EXE, Apps/ISO or Apps/IPA, then open this again.")
+            msg("Imported files", "No external-OS files yet.\n\nPut files in GEO-Space/Apps/EXE, Apps/Linux, Apps/ISO, Apps/IPA or Apps/macOS, then open this again.")
             return
         }
         val labels = Array(files.size) {
@@ -2117,7 +2172,7 @@ open class Main : Activity() {
             val state = if (addon != null && Modules.installed(this, addon) != null) "add-on ready" else "add-on not installed"
             "$ext  ${f.name}  (${Modules.sizeText(f)})\n$state"
         }
-        pick("Imported EXE / ISO / IPA — tap file", labels) { i ->
+        pick("Imported multi-OS files — tap file", labels) { i ->
             val f = files[i]
             val ext = Modules.extOf(f.name)
             val addon = Modules.addonForExt(ext)
@@ -2125,7 +2180,7 @@ open class Main : Activity() {
             val items = arrayOf(
                 "Open in $addonName",
                 "Remove this file",
-                "Remove ALL imported EXE/ISO/IPA files",
+                "Remove ALL imported multi-OS files",
                 "Cancel"
             )
             pick("${f.name} (${Modules.sizeText(f)})", items) { w ->
@@ -2142,7 +2197,7 @@ open class Main : Activity() {
                             }
                         }.start()
                     }
-                    2 -> confirm("Remove ALL imported EXE/ISO/IPA files (${files.size}) from GEO-Space?") {
+                    2 -> confirm("Remove ALL imported multi-OS files (${files.size}) from GEO-Space?") {
                         Thread {
                             val n = Modules.removeAllImportedFiles(this)
                             runOnUiThread {
@@ -2370,7 +2425,9 @@ open class Main : Activity() {
                         }.setNegativeButton("Close", null).show())
                 }.setNegativeButton("Close", null).show())
         }
-        if (Lock.isOn(this)) Lock.gate(this) { run() } else run()
+        if (!Lock.isOn(this)) {
+            msg("Hides is locked", "Set an App lock first (Menu → App lock). Hidden apps stay protected by the same lock.")
+        } else Lock.gate(this) { run() }
     }
 
     private fun styles() = pick("OS style", STYLES) { sp.edit().putInt("style", it).apply(); home() }

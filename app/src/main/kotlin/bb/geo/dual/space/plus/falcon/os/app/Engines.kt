@@ -29,6 +29,12 @@ object Engines {
     }
 
     private fun prepareInner(c: Context, a: VApp, mode: Int) {
+        // v3.43: refresh the external game-data route before any stop/start
+        // operation. This is deliberately best-effort; a missing OBB must not
+        // turn a recoverable launch into a host crash.
+        try { Store.syncObbToEngine(c, a.pkg, a.userId) } catch (t: Throwable) {
+            App.logThrowable("Engine preflight OBB sync ${a.pkg}", t)
+        }
         when (mode) {
             1 -> BlackBoxCore.get().stopPackage(a.pkg, a.userId)
             2 -> {

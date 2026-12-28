@@ -265,8 +265,9 @@ object FalconTheme {
                         android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                     android.graphics.PixelFormat.TRANSLUCENT
                 ).apply {
+                    // v3.42.1: keep every bottom toast clear of navigation / gesture areas.
                     gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    y = dp(28)
+                    y = dp(80)
                 }
                 wm.addView(tv, lp)
                 android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({

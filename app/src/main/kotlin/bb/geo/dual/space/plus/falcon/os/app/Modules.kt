@@ -34,16 +34,19 @@ object Modules {
         val title: String,
         val packages: List<String>,
         val role: String,
-        val folder: String
+        val folder: String,
+        val extensions: Set<String> = emptySet()
     )
 
     val ADDONS = listOf(
         // id "blackbox" is an internal key only; the visible name is Falcon OS.
         Addon("blackbox", "Falcon OS engine (built-in)", emptyList(), "apk_clone", "Apps"),
         // Package lists cover the common forks/builds of each add-on.
-        Addon("winlator", "Winlator (EXE / Windows)", listOf("com.winlator", "com.winlator.cmod", "com.winlator.wine", "com.winlator.box64", "org.winlator"), "exe", "Apps/EXE"),
-        Addon("vectras", "Vectras VM / QEMU (ISO)", listOf("com.vectras.vm", "com.vectras.qemu", "com.vectras.vt", "org.vectras"), "iso", "Apps/ISO"),
-        Addon("ipa", "IPA runner (iOS runtime add-on)", listOf("com.ipa.runner", "org.ipa.player", "com.apple.ipa", "com.ios.emu", "com.ipa.emu"), "ipa", "Apps/IPA"),
+        Addon("winlator", "Winlator (EXE / Windows)", listOf("com.winlator", "com.winlator.cmod", "com.winlator.wine", "com.winlator.box64", "org.winlator"), "exe", "Apps/EXE", setOf("exe", "msi", "bat")),
+        Addon("linux", "Linux runner (Termux / userspace)", listOf("com.termux", "tech.ula", "com.oasisfeng.termux"), "linux", "Apps/Linux", setOf("sh", "run", "appimage", "deb", "tar", "tgz", "gz", "zip")),
+        Addon("vectras", "Vectras VM / QEMU (ISO / disk image)", listOf("com.vectras.vm", "com.vectras.qemu", "com.vectras.vt", "org.vectras"), "iso", "Apps/ISO", setOf("iso", "img", "qcow2", "vhd", "vmdk")),
+        Addon("ipa", "IPA catalog / iOS runtime add-on", listOf("com.ipa.runner", "org.ipa.player", "com.apple.ipa", "com.ios.emu", "com.ipa.emu"), "ipa", "Apps/IPA", setOf("ipa")),
+        Addon("macos", "macOS package catalog (no Android runner)", emptyList(), "macos", "Apps/macOS", setOf("dmg", "pkg", "app")),
         Addon("shizuku", "Shizuku (wireless debug / elevated)", listOf("moe.shizuku.privileged.api", "moe.shizuku.manager"), "debug", "")
     )
 
@@ -85,13 +88,14 @@ object Modules {
             appendLine("• ${a.title}: $pkg")
         }
         appendLine()
-        appendLine("Place files in GEO-Space/${ADDONS.find { it.id == "winlator" }?.folder} or Apps/ISO")
+        appendLine("Place files in Apps/EXE, Apps/Linux, Apps/ISO, Apps/IPA or Apps/macOS")
         appendLine("Shizuku: pair wireless debugging, then grant GEO-Space if prompted.")
     }
 
     /** Official download/source page per add-on (v3.41 research). */
     fun officialUrl(id: String): String = when (id) {
         "winlator" -> "https://github.com/brunodev85/winlator/releases"
+        "linux" -> "https://github.com/termux/termux-app/releases"
         "vectras" -> "https://www.getvectras.com/"
         "shizuku" -> "https://shizuku.rikka.app/"
         else -> ""
@@ -100,8 +104,10 @@ object Modules {
     /** Short honest "what to install" line per add-on. */
     fun needLine(id: String): String = when (id) {
         "winlator" -> "Install Winlator (Windows apps via Wine/Box64), then tap again. Or clone its APK into Falcon OS."
+        "linux" -> "Install Termux or another Linux userspace add-on. The file is staged; Falcon OS does not execute arbitrary Linux archives itself."
         "vectras" -> "Install Vectras VM (QEMU guest OS from ISO), then tap again. Or clone its APK into Falcon OS."
         "ipa" -> "No inbuilt IPA runner exists for Android (IPA = iOS binaries). Install a compatible IPA-runtime add-on if you have one, or use the Android version of the app."
+        "macos" -> "macOS .dmg/.pkg/.app files require macOS frameworks and are staged for transfer only."
         else -> "Install the add-on APK, then tap again."
     }
 
@@ -109,7 +115,7 @@ object Modules {
         val a = ADDONS.find { it.id == id } ?: return
         when (id) {
             "blackbox" -> FalconTheme.toast(c, "Built-in engine is Falcon OS", true)
-            "winlator", "vectras", "ipa" -> {
+            "winlator", "linux", "vectras", "ipa" -> {
                 val pkg = installed(c, a)
                 if (pkg == null) {
                     try { Store.dir(c, a.folder) } catch (_: Throwable) {}
@@ -198,24 +204,15 @@ object Modules {
      */
     fun openFile(c: Context, uri: Uri, name: String) {
         val ext = name.substringAfterLast('.', "").lowercase()
-        val addonId = when (ext) {
-            "exe" -> "winlator"
-            "iso" -> "vectras"
-            "ipa" -> "ipa"
-            else -> {
-                toast(c, "Unsupported file: $name (use .apk .apks .xapk .apkm .exe .iso .ipa)")
-                return
-            }
+        val addonId = ADDONS.firstOrNull { ext in it.extensions }?.id ?: run {
+            toast(c, "Unsupported external file: $name")
+            return
         }
         val addon = ADDONS.find { it.id == addonId } ?: return
         val staged = stage(c, uri, name, addon.folder)
         val pkg = installed(c, addon)
         if (pkg == null) {
-            val need = when (ext) {
-                "exe" -> "Install the Winlator add-on APK, then tap this file again to run it in Winlator."
-                "iso" -> "Install the Vectras VM add-on APK, then tap this file again to boot it in Vectras/QEMU."
-                else -> "Android cannot run IPA files directly. Install a compatible IPA/iOS-runtime add-on, then tap this file again."
-            }
+            val need = needLine(addonId)
             toast(c, "✓ $name saved to GEO-Space/${addon.folder}\n$need")
             App.log("Staged $name → GEO-Space/${addon.folder} (add-on ${addon.title} not installed)")
             return
@@ -230,9 +227,9 @@ object Modules {
             null
         }
         val mime = when (ext) {
-            "exe" -> "application/x-msdownload"
+            "exe", "msi", "bat" -> "application/x-msdownload"
             "iso" -> "application/x-iso9660-image"
-            "ipa" -> "application/octet-stream"
+        "ipa", "zip", "tar", "tgz", "gz" -> "application/octet-stream"
             else -> "application/octet-stream"
         }
         var handed = false
@@ -316,17 +313,15 @@ object Modules {
 
     fun extOf(name: String): String = name.substringAfterLast('.', "").lowercase()
 
-    fun addonForExt(ext: String): Addon? = ADDONS.firstOrNull {
-        (ext == "exe" && it.id == "winlator") || (ext == "iso" && it.id == "vectras") || (ext == "ipa" && it.id == "ipa")
-    }
+    fun addonForExt(ext: String): Addon? = ADDONS.firstOrNull { ext.lowercase() in it.extensions }
 
     /** All imported .exe/.iso/.ipa files staged in GEO-Space (Apps/EXE, Apps/ISO, Apps/IPA). */
     fun importedAddonFiles(c: Context): List<File> {
         val out = mutableListOf<File>()
-        for (sub in listOf("Apps/EXE", "Apps/ISO", "Apps/IPA")) {
+        for (sub in listOf("Apps/EXE", "Apps/Linux", "Apps/ISO", "Apps/IPA", "Apps/macOS")) {
             try {
                 Store.dir(c, sub).listFiles()?.filter {
-                    it.isFile && extOf(it.name) in setOf("exe", "iso", "ipa")
+                    it.isFile && addonForExt(extOf(it.name)) != null
                 }?.forEach { out.add(it) }
             } catch (_: Throwable) {}
         }
