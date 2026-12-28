@@ -477,6 +477,8 @@ open class Main : Activity() {
             setOnClickListener { quickMenu(it) }
         }, android.widget.FrameLayout.LayoutParams(dp(44), dp(44), Gravity.END or Gravity.CENTER_VERTICAL))
         l.addView(top)
+        top.alpha = 0f
+        top.animate().alpha(1f).setDuration(600).start()
         // v3.38: app name + versions directly below the Falcon OS title.
         l.addView(text("GEO Space  •  App v${version()}  •  Falcon OS v${version()}", 12f, NEON))
         l.addView(TextClock(this).apply {
@@ -1547,7 +1549,14 @@ open class Main : Activity() {
             Triple("multi", "Multi run", { multiRun() }),
             // Clone refresh/reclone remains available from per-clone controls.
             // v3.35: host Controls settings (clone update/remove + gamepad defaults).
-            Triple("gamectrl", "Controls settings", { controlsSettings() }),
+            Triple("gamectrl", "App controls", { controlsSettings() }),
+            Triple("style", "Float button size", {
+                pick("Float button size", arrayOf("Small", "Medium", "Large")) {
+                    sp.edit().putInt("bubble_size", it).apply()
+                    FalconTheme.toast(this, "Turn the float button off and on to apply")
+                }
+            }),
+            Triple("importfile", "Imported EXE / IPA (open / remove)", { importedAddonFilesMenu() }),
             Triple("task", "Task manager", { taskManager() }),
             // Google Play removed fully — installs use engine / APK import only
             Triple("foldergeo", "GEO folder", { folder() }),
@@ -1661,7 +1670,7 @@ open class Main : Activity() {
                 background = FalconTheme.dialogBg()
             }
             val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            header.addView(text("Controls settings", 18f, -1), LinearLayout.LayoutParams(0, -2, 1f))
+            header.addView(text("App controls", 18f, -1), LinearLayout.LayoutParams(0, -2, 1f))
             header.addView(text("✕", 24f, -1).apply {
                 background = glass()
                 contentDescription = "Close"
@@ -1690,8 +1699,17 @@ open class Main : Activity() {
     private fun removeClonePicker() {
         val clones = AppTools.list()
         if (clones.isEmpty()) { FalconTheme.toast(this, "No clones yet"); return }
-        pick("Remove which clone?", Array(clones.size) { "${label(clones[it])} • Space ${clones[it].userId + 1}" }) { i ->
-            removeCloneDialog(clones[i], label(clones[i]))
+        val names = clones.map { "${label(it)} • Space ${it.userId + 1}" } + "Remove ALL clones"
+        pick("Remove which clone?", names.toTypedArray()) { i ->
+            if (i < clones.size) removeCloneDialog(clones[i], label(clones[i]))
+            else confirm("Remove all ${clones.size} clones? Their files are preserved.") {
+                val run: () -> Unit = {
+                    val targets = clones.map { it to label(it) }
+                    // One at a time: parallel uninstalls can race on the engine and saved files.
+                    Thread { targets.forEach { (a, n) -> removeClone(a, n, true).join() } }.start()
+                }
+                if (Lock.isOn(this)) { Lock.relock(); Lock.gate(this) { run() } } else run()
+            }
         }
     }
 
@@ -1749,8 +1767,8 @@ open class Main : Activity() {
      *                    clone's GEO-Space data/obb/media files + archive.
      * Runs off the UI thread; always shows a result toast + refreshes home.
      */
-    private fun removeClone(a: VApp, name: String, keepFiles: Boolean) {
-        Thread {
+    private fun removeClone(a: VApp, name: String, keepFiles: Boolean): Thread {
+        val worker = Thread {
             try { BlackBoxCore.get().stopPackage(a.pkg, a.userId) } catch (_: Throwable) {}
             try { Notify.cancelForPackage(this, a.pkg) } catch (_: Throwable) {}
             var archPath: String? = null
@@ -1783,7 +1801,9 @@ open class Main : Activity() {
                 FalconTheme.toast(this, msgText, true)
                 if (!isFinishing && !isDestroyed) home()
             }
-        }.start()
+        }
+        worker.start()
+        return worker
     }
 
     /**
@@ -2390,7 +2410,7 @@ open class Main : Activity() {
                 .setItems(labels.toTypedArray()) { _, w -> if (w < actions.size) actions[w]() }
                 .setNegativeButton("Close", null).show())
         }
-        if (Lock.isOn(this)) Lock.gate(this) { run() }
+        if (Lock.isOn(this)) { Lock.relock(); Lock.gate(this) { run() } }
         else {
             msg("Private Storage", "Set an App lock first (Menu → App lock). Vault uses your lock PIN as the key.\n\n${dir.path}")
         }
@@ -2427,7 +2447,7 @@ open class Main : Activity() {
         }
         if (!Lock.isOn(this)) {
             msg("Hides is locked", "Set an App lock first (Menu → App lock). Hidden apps stay protected by the same lock.")
-        } else Lock.gate(this) { run() }
+        } else { Lock.relock(); Lock.gate(this) { run() } }
     }
 
     private fun styles() = pick("OS style", STYLES) { sp.edit().putInt("style", it).apply(); home() }
@@ -2475,7 +2495,39 @@ open class Main : Activity() {
         }
     }
 
-    private fun storage() = pick("Storage limit", arrayOf("500 MB", "1 GB", "2 GB", "4 GB", "Custom")) { w ->
+    private fun storageUsage() {
+        Thread {
+            val sizes = try {
+                AppTools.list().map { it to (AppTools.codeSize(it) + AppTools.dataSize(it) + AppTools.externalSize(it)) }
+                    .sortedByDescending { it.second }
+            } catch (t: Throwable) { App.logThrowable("Storage usage", t); return@Thread }
+            val max = sizes.firstOrNull()?.second?.coerceAtLeast(1L) ?: 1L
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (sizes.isEmpty()) return@runOnUiThread msg("Storage usage", "No clones yet")
+                val rows = sizes.map { (a, n) ->
+                    "${label(a)} • Space ${a.userId + 1}\n" + "█".repeat((n * 12 / max).toInt().coerceAtLeast(1)) + "  ${n / 1048576} MB"
+                }
+                pick("Total ${sizes.sumOf { it.second } / 1048576} MB - tap to clear", rows.toTypedArray()) { i ->
+                    val a = sizes[i].first
+                    pick(label(a), arrayOf("Clear cache", "Clear all data")) { w ->
+                        val clear = {
+                            Thread {
+                                try {
+                                    if (w == 0) AppTools.clearCache(a) else BlackBoxCore.get().clearPackage(a.pkg, a.userId)
+                                    runOnUiThread { storageUsage() }
+                                } catch (t: Throwable) { App.logThrowable("Clear ${a.pkg}", t) }
+                            }.start()
+                        }
+                        if (w == 0) clear() else confirm("Delete all data of ${label(a)}?") { clear() }
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun storage() = pick("Storage", arrayOf("500 MB", "1 GB", "2 GB", "4 GB", "Custom", "Usage chart / clear per app")) { w ->
+        if (w == 5) { storageUsage(); return@pick }
         if (w < 4) {
             sp.edit().putInt("quota", intArrayOf(500, 1024, 2048, 4096)[w]).apply()
             home()
@@ -2492,13 +2544,35 @@ open class Main : Activity() {
             }.show())
     }
 
+    /** Android only lets the user change Private DNS, so copy the host and open settings. */
+    private fun customDns() {
+        fun useDns(host: String) {
+            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                .setPrimaryClip(android.content.ClipData.newPlainText("dns", host))
+            FalconTheme.toast(this, "Copied $host - paste it under Private DNS", true)
+            go(Settings.ACTION_WIRELESS_SETTINGS)
+        }
+        val hosts = arrayOf("one.one.one.one", "dns.google", "dns.adguard-dns.com")
+        pick("Custom DNS", arrayOf("Cloudflare", "Google", "AdGuard (blocks ads)", "Type my own")) { i ->
+            if (i < hosts.size) useDns(hosts[i]) else {
+                val e = EditText(this).apply { hint = "dns.example.com" }
+                FalconTheme.styleDialog(AlertDialog.Builder(this).setTitle("DNS host name").setView(e)
+                    .setPositiveButton("OK") { _, _ ->
+                        e.text.toString().trim().takeIf { it.isNotEmpty() }?.let { useDns(it) }
+                    }.show())
+            }
+        }
+    }
+
     private fun network() {
         val fastOn = sp.getBoolean("fast_net", true)
         pick("Network", arrayOf(
             if (fastOn) "⚡ Fast loading: ON (low-latency Wi-Fi lock)" else "Fast loading: OFF",
-            "Wi-Fi", "Mobile data", "VPN", "Private DNS / Network", "Location"
+            "Wi-Fi", "Mobile data", "VPN", "Private DNS / Network", "Location", "Custom DNS"
         )) { w ->
-            if (w == 0) {
+            if (w == 6) {
+                customDns()
+            } else if (w == 0) {
                 val nowOn = !fastOn
                 sp.edit().putBoolean("fast_net", nowOn).apply()
                 try { (applicationContext as? App)?.refreshFastNetworkLocks() } catch (_: Throwable) {}
@@ -2643,10 +2717,21 @@ open class Main : Activity() {
             Manifest.permission.CALL_PHONE
         )
         if (Build.VERSION.SDK_INT >= 26) candidates.add(Manifest.permission.READ_PHONE_NUMBERS)
+        candidates.addAll(listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO,
+            Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
+            Manifest.permission.READ_CONTACTS, Manifest.permission.READ_CALENDAR))
+        if (Build.VERSION.SDK_INT >= 31) candidates.addAll(listOf(Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_SCAN))
+        if (Build.VERSION.SDK_INT >= 33) candidates.addAll(listOf(Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO))
         if (Build.VERSION.SDK_INT < 30) {
             candidates.add(Manifest.permission.READ_EXTERNAL_STORAGE)
             candidates.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
+        candidates.addAll(listOf(Manifest.permission.READ_SMS, Manifest.permission.RECEIVE_SMS,
+            Manifest.permission.SEND_SMS, Manifest.permission.WRITE_CONTACTS, Manifest.permission.WRITE_CALENDAR))
+        if (Build.VERSION.SDK_INT >= 29) candidates.add(Manifest.permission.ACTIVITY_RECOGNITION)
+        if (Build.VERSION.SDK_INT >= 33) candidates.addAll(listOf(Manifest.permission.POST_NOTIFICATIONS,
+            Manifest.permission.NEARBY_WIFI_DEVICES))
         return candidates.distinct().filter { permission ->
             permission in declared && checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED
         }

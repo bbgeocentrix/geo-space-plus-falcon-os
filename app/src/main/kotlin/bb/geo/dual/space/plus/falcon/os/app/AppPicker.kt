@@ -48,7 +48,7 @@ object AppPicker {
                 }
                 val item = shown[i]
                 box.setOnCheckedChangeListener(null)
-                box.text = item.label
+                box.text = if (AppTools.list().any { it.pkg == item.info.packageName }) "${item.label}  •  Update" else item.label
                 item.icon.setBounds(0, 0, size, size)
                 box.setCompoundDrawables(null, null, item.icon, null)
                 box.isChecked = item.info.packageName in selected

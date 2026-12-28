@@ -24,6 +24,9 @@ object Lock {
         inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
     }
 
+    /** Forces the next gate() to ask again. */
+    fun relock() { unlocked = false }
+
     fun left() { leftAt = SystemClock.elapsedRealtime() }
 
     /** True when an app password is configured. */
@@ -67,9 +70,22 @@ object Lock {
         d.setContentView(LinearLayout(a).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(60, 60, 60, 60)
+            setPadding(72, 72, 72, 72)
+            setBackgroundColor(0xFF080808.toInt())
+            fun glass(fill: Int) = android.graphics.drawable.GradientDrawable().apply {
+                setColor(fill); cornerRadius = 40f; setStroke(3, 0xFF1FB6FF.toInt())
+            }
+            addView(android.widget.ImageView(a).apply { setImageResource(R.drawable.falcon) }, 260, 260)
+            addView(android.widget.TextView(a).apply {
+                text = "GEO Space"; textSize = 24f; gravity = Gravity.CENTER
+                setTextColor(-1); setPadding(0, 32, 0, 48)
+            }, -1, -2)
+            pin.background = glass(0x221FB6FF); pin.setTextColor(-1); pin.setHintTextColor(0xFF8899AA.toInt())
+            pin.setPadding(40, 32, 40, 32)
+            ok.background = glass(0xFF2B4FD8.toInt()); ok.setTextColor(-1)
             addView(pin, -1, -2)
-            addView(ok)
+            addView(ok, android.widget.LinearLayout.LayoutParams(-1, -2).apply { topMargin = 32 })
+            alpha = 0f; animate().alpha(1f).setDuration(250).start()
         })
         d.setCancelable(false)
         d.setOnKeyListener { _, k, _ ->

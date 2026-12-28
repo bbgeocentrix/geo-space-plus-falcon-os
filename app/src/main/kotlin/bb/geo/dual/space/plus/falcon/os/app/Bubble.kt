@@ -82,12 +82,13 @@ class Bubble : Service() {
             textSize = 22f
             setTextColor(0xffffffff.toInt())
             gravity = Gravity.CENTER
-            setPadding(28, 22, 28, 22)
+            setPadding(0, 0, 0, 0)
+            includeFontPadding = false
             background = GradientDrawable(
                 GradientDrawable.Orientation.TL_BR,
                 intArrayOf(0xee1a237e.toInt(), 0xee00bfff.toInt(), 0xee7c4dff.toInt())
             ).apply {
-                cornerRadius = 100f
+                shape = GradientDrawable.OVAL
                 setStroke(3, NEON)
             }
             alpha = 0.92f
@@ -96,9 +97,12 @@ class Bubble : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
         else
             @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        // Equal width and height keeps the button round on every screen density.
+        val dpSize = intArrayOf(44, 56, 68)[getSharedPreferences("s", 0).getInt("bubble_size", 1).coerceIn(0, 2)]
+        val px = (dpSize * resources.displayMetrics.density).toInt()
         lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            px,
+            px,
             type,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or

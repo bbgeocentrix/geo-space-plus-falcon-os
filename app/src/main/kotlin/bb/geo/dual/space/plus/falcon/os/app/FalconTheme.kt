@@ -99,6 +99,11 @@ object FalconTheme {
     fun styleDialog(d: AlertDialog) {
         try {
             d.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            // One short entrance animation; nothing loops, to save battery.
+            d.window?.decorView?.let { v ->
+                v.alpha = 0f; v.scaleX = 0.94f; v.scaleY = 0.94f
+                v.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180).start()
+            }
             val root = d.window?.decorView ?: return
             // Panel is the direct child holding the dialog content.
             var panel: android.view.View? = null
