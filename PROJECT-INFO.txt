@@ -1,4 +1,4 @@
-GEO-Space + Falcon OS v3.41.0
+GEO-Space + Falcon OS v3.60.0
 ============================
 Package: bb.geo.dual.space.plus.falcon.os.app
 App name: GEO Space

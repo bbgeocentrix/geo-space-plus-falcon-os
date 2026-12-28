@@ -1,0 +1,29 @@
+GEO-Space + Falcon OS 3.61.0 (build 79)
+=======================================
+English / සිංහල
+
+• Cloned apps notifications receive fix
+  - New HIGH importance channel "Falcon OS · Cloned apps"
+  - BigText style, badge, vibration; master switch still notif_on
+  - Launch notices default ON when Notifications are enabled
+  (clone notifications නොපෙනෙන ගැටලුව සඳහා HIGH channel)
+
+• Play Store / Play Services & game crash guidance
+  - Compat.crashTip for Facebook Lite, MeTube, Free Fire / Max, PUBG Flash,
+    Blood Strike, YouTube / Vanced / MicroG, mod apps/games, Play Store
+  - Shown in App info; Safe mode + Web page fix remain the runtime tools
+  - Host still does not embed GMS (by design) — MicroG only as a separate clone
+
+• App info popup resized (big glass dialog ~94% × 78%)
+• showGlass / styleDialog: larger modern popups; old small AlertDialog frames enlarged
+  (පැරණි කුඩා popup UI විශාල modern glass බවට)
+
+• In-build dual DNS / VPN (DNS-only)
+  - No general traffic routes → primary device traffic is NOT redirected
+  - Global: Settings → Network → Custom DNS / dual DNS
+  - Per-clone: App info → Clone DNS (dual) — applied on launch if set
+  (primary device data redirect නැත; DNS පමණි)
+
+Unchanged: README.md not edited. GitHub Actions universal APK build.
+
+App: GEO Space | OS: Falcon OS | GEOCENTRIX-LK | Owner: BIG BOSS
