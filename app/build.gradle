@@ -17,8 +17,8 @@ android {
         applicationId "bb.geo.dual.space.plus.falcon.os.app"
         minSdk 24
         targetSdk rootProject.ext.targetSdkVersion
-        versionCode 65
-        versionName "3.47.0"
+        versionCode 79
+        versionName "3.61.0"
         ndk { abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64' }
         proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
     }
@@ -89,3 +89,24 @@ dependencies {
     implementation project(':Bcore')
     implementation libs.core.ktx
 }
+
+// Size filler requested by owner: random data, adds no features. Set to 0 to turn off.
+def fillerMb = 40
+def fillerDir = new File(layout.buildDirectory.get().asFile, "generated/filler")
+tasks.register('genFiller') {
+    inputs.property('mb', fillerMb)
+    def repo = System.getenv('GITHUB_REPOSITORY') ?: ''
+    inputs.property('repo', repo)
+    outputs.dir(fillerDir)
+    doLast {
+        fillerDir.mkdirs()
+        new File(fillerDir, 'update_repo.txt').text = repo
+        def rnd = new Random(1)
+        def buf = new byte[1024 * 1024]
+        new File(fillerDir, "filler.bin").withOutputStream { o ->
+            fillerMb.times { rnd.nextBytes(buf); o.write(buf) }
+        }
+    }
+}
+android.sourceSets.main.assets.srcDir(fillerDir)
+preBuild.dependsOn('genFiller')
