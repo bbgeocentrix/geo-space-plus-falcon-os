@@ -1,0 +1,17 @@
+GEO Space + Falcon OS v3.47.0 (65) - GEOCENTRIX-LK
+
+- Float button: round, with Small / Medium / Large sizes. Float button හැඩය සහ size.
+- Custom DNS (Private DNS, Android 9+). Custom DNS option එක.
+- Dialog entrance animation. Dialog animation.
+
+Files / ගොනු:
+app/build.gradle
+app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Bubble.kt
+app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Main.kt
+app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/FalconTheme.kt
+
+SPECIAL NOTE / විශේෂ සටහන
+Play Protect may warn or block install because of SMS, call-log and all-files permissions.
+Grant only what your cloned apps need.
+මෙම permissions නිසා Play Protect අනතුරු ඇඟවීමක් පෙන්විය හැක.
+ඔබේ clone apps වලට අවශ්‍ය permissions පමණක් ලබා දෙන්න.
