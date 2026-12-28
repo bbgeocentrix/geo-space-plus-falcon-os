@@ -1,0 +1,47 @@
+GEO-Space + Falcon OS v3.43.0 (build 59)
+==========================================
+
+ENGLISH
+-------
+- Updated the GitHub Actions engine source pin to the latest upstream NewBlackbox tag commit used for this release.
+- Added guarded Falcon OS runtime diagnostics: Android API, device ABI list, memory page size, WebView provider, engine attach/create state, and Google Play services availability are recorded in the internal engine-status.txt file.
+- Added a best-effort OBB synchronization preflight before every existing launch mode. This improves Free Fire and other game launches when game data is already present in GEO-Space/Android/obb/<package>/.
+- Kept all existing Standard, Clean start, Refresh, Force stop + clear cache, Cold start, and Low-RAM launch modes.
+- Kept the Facebook Lite WebView data-directory and provider compatibility patches. The compatibility report now exposes the actual phone WebView provider so missing/outdated WebView can be diagnosed instead of appearing as a generic launch crash.
+- APK, APKS, APKM, and XAPK handling remains enabled, including split APK filtering, native-library checks, nested APKM extraction, and XAPK OBB synchronization.
+- EXE and IPA files are now rejected with an explicit explanation: EXE is Windows-only and IPA is iOS-only; neither can execute as an Android app inside Falcon OS.
+- Google Play services and Play Store were not bundled. Google documents that Play services is a device-level implementation on Google-certified devices, not a complete client library that can be safely repackaged into a universal virtual space. GEO-Space detects device-installed GMS and reports when it is missing; it does not install unauthorized or unverified Google components. Apps that require certified GMS, Play Integrity, licensing, or anti-virtualization checks may still refuse to run.
+- Free Fire launch reliability is improved for data/ABI/preflight conditions, but no virtual engine can honestly guarantee every Free Fire build on every device because GPU drivers, RAM, Android version, network services, anti-tamper behavior, and package requirements vary.
+- README.md was not edited.
+
+SOURCES
+-------
+- https://github.com/ALEX5402/NewBlackbox
+- https://github.com/ALEX5402/NewBlackbox/releases
+- https://developers.google.com/android/guides/overview
+- https://developer.android.com/guide/app-bundle
+- https://support-freefirena.garena.com/na/articles/na_what_are_the_minimum_requirements_to_play_free_fire
+
+සිංහල
+------
+- මෙම release එක සඳහා GitHub Actions engine source pin එක නවතම upstream NewBlackbox tag commit එකට යාවත්කාලීන කරන ලදී.
+- Falcon OS runtime diagnostics එකතු කරන ලදී: Android API, device ABI, memory page size, WebView provider, engine attach/create තත්ත්වය සහ Google Play services තිබේද යන්න engine-status.txt තුළ සුරකියි.
+- දැනට ඇති සියලු launch modes තබාගෙන, සෑම launch එකකට පෙරම OBB synchronization preflight එකක් එක් කරන ලදී. GEO-Space/Android/obb/<package>/ තුළ game data තිබෙන විට Free Fire වැනි game launch වඩා ස්ථාවර වීමට මෙය උපකාරී වේ.
+- Facebook Lite සඳහා ඇති WebView data-directory සහ provider fixes තබා ඇත. Compatibility report එකෙන් phone එකේ සත්‍ය WebView provider එක පෙන්වයි.
+- APK, APKS, APKM සහ XAPK support තබා ඇත. Split APK, native library, nested APKM සහ XAPK OBB handling තවදුරටත් ක්‍රියාත්මක වේ.
+- EXE Windows වැඩසටහනක් බැවින්ද IPA iOS package එකක් බැවින්ද Android Falcon OS තුළ ධාවනය කළ නොහැකි බව පැහැදිලි error එකකින් පෙන්වයි.
+- Google Play services සහ Play Store ඇතුළත් කර නැත. Google නිල විස්තර අනුව Play services යනු Google-certified device එකේ පවතින device-level implementation එකකි; එය universal virtual space එකකට සරලව bundle කළ හැකි සම්පූර්ණ library එකක් නොවේ. GEO-Space device එකේ දැනට තිබෙන GMS හඳුනාගෙන missing නම් වාර්තා කරයි, නමුත් අනවසර හෝ පරීක්ෂා නොකළ Google components install නොකරයි.
+- Free Fire launch reliability වැඩිදියුණු කළද, GPU driver, RAM, Android version, network, anti-tamper සහ app package වෙනස්කම් නිසා සෑම device/app build එකකටම 100% සහතිකයක් දිය නොහැක.
+- README.md වෙනස් කර නැත.
+
+UPDATED PATHS
+-------------
+- .github/workflows/build.yml
+- app/build.gradle
+- app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/App.kt
+- app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Engines.kt
+- app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Importer.kt
+- app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Compat.kt
+- VERSION.txt
+- UPDATE-v3.43.0.txt
+- RESEARCH-v3.43.0.txt

@@ -1,0 +1,16 @@
+GEO Space + Falcon OS — multi-engine routing research
+Date: 2026-12-28
+
+Android Virtualization Framework
+Source: https://source.android.com/docs/core/virtualization
+Android AVF provides secure isolated execution environments and is supported only on ARM64 devices. Its reference guest is Microdroid, a minimal Android environment. AVF is not a universal Windows/macOS/iOS compatibility layer and cannot be assumed to execute arbitrary EXE, ISO, DMG, IPA, or macOS application bundles on every Android phone.
+
+Android application sandbox
+Source: https://source.android.com/docs/security/app-sandbox
+Android assigns each app a UID and isolates its processes and native code with kernel-level sandboxing, SELinux, and syscall restrictions. Falcon OS therefore cannot safely treat foreign operating-system binaries as ordinary Android executables. External packages must be handed to a compatible runtime application or staged for transfer.
+
+Runtime routing decision
+Falcon OS keeps Android APK/APKS/APKM/XAPK in the built-in BlackBox engine. Windows EXE/MSI/BAT files are staged and handed to an installed Winlator/Wine/Box64-compatible add-on. Linux scripts, AppImage/DEB/archive files, and ZIP packages are staged and handed to a Linux userspace add-on such as Termux when installed. ISO/IMG/QCOW2/VHD/VMDK files are staged for an installed Vectras/QEMU-style VM. IPA files are catalogued for an optional compatible add-on; modern iOS apps require Apple frameworks and signing/runtime support. DMG/PKG/APP macOS files are staged and catalogued only; they are not falsely executed on Android.
+
+Licensing and stability
+Third-party runtimes are not silently bundled. The project detects compatible installed packages and links to their official sources. Performance, GPU acceleration, CPU architecture, guest OS image, permissions, device firmware, and app licensing vary by runtime. No universal crash-free or 100%-compatible guarantee is technically honest without testing each package on each device.

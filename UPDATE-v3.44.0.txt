@@ -1,0 +1,47 @@
+GEO-Space + Falcon OS v3.44.0 (build 60)
+==========================================
+
+ENGLISH
+-------
+Falcon OS now includes an expanded multi-engine package routing layer while preserving the built-in Android engine. Android APK, APKS, APKM, and XAPK files continue to use the Falcon OS BlackBox engine with split, ABI, native-library, and OBB handling.
+
+Windows EXE, MSI, and BAT files are staged under GEO-Space/Apps/EXE and handed to an installed Winlator/Wine/Box64-compatible add-on when available. Linux SH, RUN, AppImage, DEB, TAR, TGZ, GZ, and ZIP files are staged under GEO-Space/Apps/Linux and can be handed to an installed Termux/Linux userspace add-on. The Linux path does not execute arbitrary archives inside Falcon OS itself.
+
+ISO, IMG, QCOW2, VHD, and VMDK files are staged under GEO-Space/Apps/ISO for an installed Vectras/QEMU-style VM. IPA files are catalogued under GEO-Space/Apps/IPA for an optional compatible add-on. DMG, PKG, and APP macOS packages are catalogued under GEO-Space/Apps/macOS and staged for transfer only because macOS frameworks cannot be reproduced by a normal Android app.
+
+The Add-on Modules screen now detects the Linux runtime path, shows the expanded package types, provides the official Termux download source, and reports whether a compatible add-on is installed. External runtimes are not silently bundled because they are separate operating systems or compatibility layers with their own licenses, guest images, permissions, CPU/GPU requirements, and security behavior.
+
+Android AVF was researched but not blindly embedded: official Android documentation states that AVF is ARM64-only and provides isolated environments such as Microdroid, not a universal Windows/macOS/iOS execution layer. Therefore Falcon OS uses safe routing and staging instead of promising false 100% execution or crash-free behavior.
+
+README.md was not edited.
+
+SOURCES
+-------
+- https://source.android.com/docs/core/virtualization
+- https://source.android.com/docs/security/app-sandbox
+- https://github.com/brunodev85/winlator/releases
+- https://github.com/termux/termux-app/releases
+- https://www.getvectras.com/
+
+සිංහල
+------
+Falcon OS තුළ built-in Android engine එක තබාගෙන multi-engine package routing layer එක වැඩිදියුණු කරන ලදී. APK, APKS, APKM සහ XAPK package තවදුරටත් split, ABI, native-library සහ OBB support සහිත Falcon OS BlackBox engine එකෙන් ධාවනය වේ.
+
+Windows EXE, MSI සහ BAT files GEO-Space/Apps/EXE යටතේ සුරකින අතර Winlator/Wine/Box64 add-on එකක් device එකේ තිබේ නම් එයට handoff කරයි. Linux SH, RUN, AppImage, DEB, TAR, TGZ, GZ සහ ZIP files GEO-Space/Apps/Linux යටතේ සුරකින අතර Termux/Linux userspace add-on එකක් තිබේ නම් එයට ලබා දෙයි. Linux archive එකක් Falcon OS මගින්ම අන්ධව execute නොකරයි.
+
+ISO, IMG, QCOW2, VHD සහ VMDK files GEO-Space/Apps/ISO යටතේ සුරකින අතර Vectras/QEMU VM add-on එකකට ලබා දිය හැක. IPA files GEO-Space/Apps/IPA යටතේ catalog කරයි. DMG, PKG සහ APP macOS packages GEO-Space/Apps/macOS යටතේ transfer සඳහා පමණක් සුරකියි. macOS framework නැති සාමාන්‍ය Android app එකකින් ඒවා native ලෙස run කළ නොහැක.
+
+Add-on Modules screen එකෙන් Linux runtime path, නව package types සහ Termux official download source පෙන්වයි. External runtimes silently bundle නොකරන්නේ ඒවාට වෙනම license, guest images, permissions, CPU/GPU requirements සහ security behavior ඇති නිසාය.
+
+Android නිල AVF documentation අනුව AVF ARM64 devices සඳහා පමණක් ඇති isolated execution framework එකක් වන අතර Microdroid වැනි guest environments සඳහාය. එය universal Windows/macOS/iOS execution layer එකක් නොවන නිසා Falcon OS safe routing සහ staging භාවිතා කරයි; 100% execution හෝ crash-free guarantee එකක් නොදෙයි.
+
+README.md වෙනස් කර නැත.
+
+UPDATED PATHS
+-------------
+- app/build.gradle
+- app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Modules.kt
+- app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Main.kt
+- VERSION.txt
+- UPDATE-v3.44.0.txt
+- RESEARCH-v3.44.0.txt

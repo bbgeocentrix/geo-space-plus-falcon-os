@@ -1,0 +1,22 @@
+GEO-Space + Falcon OS v3.42.1 (build 58)
+==========================================
+
+ENGLISH
+-------
+- Fixed all modern bottom toast notifications: the shared FalconTheme toast renderer now uses an 80dp bottom margin/offset so messages remain clear of navigation and gesture areas.
+- Applies to Main, clone tools, storage, recorder, lock, import, add-on, and other shared toast calls.
+- README.md was not edited.
+
+සිංහල
+------
+- සියලුම modern bottom toast notifications සඳහා ස්ථිර විසඳුමක් යොදන ලදී. FalconTheme toast renderer එක දැන් 80dp bottom offset එකක් භාවිතා කරයි.
+- Navigation සහ gesture area එකෙන් toast පණිවිඩ පැහැදිලිව ඉහළින් පෙන්වයි.
+- Main, clone tools, storage, recorder, lock, import සහ add-on toast සියල්ලටම අදාළ වේ.
+- README.md වෙනස් කර නැත.
+
+UPDATED PATH
+------------
+- app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/FalconTheme.kt
+- app/build.gradle
+- VERSION.txt
+- UPDATE-v3.42.1.txt

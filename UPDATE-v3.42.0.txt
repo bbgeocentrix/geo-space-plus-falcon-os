@@ -1,0 +1,32 @@
+GEO-Space + Falcon OS v3.42.0 (build 57)
+==========================================
+
+ENGLISH
+-------
+- Hides and Private Storage shortcuts now use the App lock flow. Hides requires a PIN before the hidden-clone list is shown.
+- Removed the top-level “Update clones” Control Center card. Per-clone refresh/reclone behavior remains available in clone controls, including preserved-file restoration.
+- Status overlay line count is now configurable from 1 to 40 rows. Existing field order, colored SVG icons, honest unavailable readings, and live refresh behavior are preserved.
+- Added Language / Translation preference (English / Sinhala) and Advanced options for live updates, smooth animations, battery-aware refresh, status settings, and power mode.
+- Version metadata advanced to 3.42.0 / build 57. GitHub Actions continues to produce one universal APK for armeabi-v7a, arm64-v8a, x86, and x86_64.
+- README.md was not edited.
+
+සිංහල
+------
+- Hides සහ Private Storage shortcut සඳහා App lock ආරක්ෂාව යාවත්කාලීන කරන ලදී. PIN එකක් නොමැතිනම් Hides ලැයිස්තුව නොපෙන්වයි.
+- Control Center හි ඉහළ “Update clones” card එක ඉවත් කරන ලදී. Clone controls තුළ refresh/reclone පහසුකම සහ පැරණි files restore කිරීම තවම ඇත.
+- Status overlay පේළි ගණන 1 සිට 40 දක්වා තෝරාගත හැක. SVG icons, field order සහ live status readings තබා ඇත.
+- Language / Translation (English / Sinhala) සහ Advanced options එකතු කරන ලදී.
+- Version 3.42.0 / build 57. GitHub Actions මඟින් ABI හතරම සහිත universal APK එකක් build කරයි.
+- README.md වෙනස් කර නැත.
+
+FILES / PATHS
+-------------
+- app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/Main.kt
+- app/src/main/kotlin/bb/geo/dual/space/plus/falcon/os/app/StatusMetrics.kt
+- app/build.gradle
+- VERSION.txt
+- UPDATE-v3.42.0.txt
+- app/src/main/res/drawable/translate.xml
+- app/src/main/res/drawable/tune.xml
+- app/src/main/res/drawable/sync.xml
+- app/src/main/res/drawable/shield.xml

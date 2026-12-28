@@ -1,0 +1,27 @@
+GEO Space + Falcon OS — Engine and package compatibility research
+Date: 2026-12-28
+
+Authoritative findings
+
+1. NewBlackbox upstream
+Source: https://github.com/ALEX5402/NewBlackbox
+The upstream README describes a BlackBox virtual engine supporting Android 5.0–14.0+, ARM64/ARMv7/x86, and userspace virtualized app execution. It lists Android 14+ compatibility and recommends JDK 17, Android SDK 34+, and NDK 29.0.13846066 for builds.
+
+Source: https://github.com/ALEX5402/NewBlackbox/releases
+The latest listed upstream release is 2.0-r1beta, commit 25f73f8b41551c65dca21cdddfe216f38c49012d, released 2025-08-15. Its notes claim smoother virtual-app launching, improved startup error handling/fallbacks, Android 16 changes, permission handling improvements, and general stability fixes. The repository's latest tag entry is main at commit c170aed825cc22dee3836bd9f456777cf667712c. These claims require CI/device testing; they are not a universal app compatibility guarantee.
+
+2. Google Play services and Play Store feasibility
+Source: https://developers.google.com/android/guides/overview
+Google states that each Play services SDK is a lightweight client library that communicates over IPC with the full implementation running in the main Google Play services application. Google Play services is provided on Google-certified devices, receives independent updates, and devices without Play services installed are unsupported. Therefore, adding client libraries to GEO Space cannot create a complete, supported Play services or Play Store environment. Bundling or redistributing Google proprietary system applications without the applicable authorization is not a technically or legally supportable '100% working' solution. GEO Space keeps its no-GMS architecture and reports missing/outdated services instead of silently installing unverified components.
+
+3. Split APK/package handling
+Source: https://developer.android.com/guide/app-bundle
+Android documents that App Bundles generate base/configuration/feature APKs and that partial sideloads missing required splits fail on Android 10+ and Google-certified devices. Android also documents that App Bundles do not support APK expansion OBB files. GEO Space therefore validates base/configuration/ABI splits before installation, filters incompatible ABIs, and separately synchronizes XAPK/OBB content. This can improve import correctness but cannot repair an incomplete or incompatible package.
+
+4. Free Fire requirements and limits
+Source: https://support-freefirena.garena.com/na/articles/na_what_are_the_minimum_requirements_to_play_free_fire
+Garena's support page lists minimum Android requirements including Android 4.4, dual-core 1.2 GHz CPU, 1 GB RAM, and 1.5 GB+ storage for that regional page. A virtual engine adds additional constraints: ABI/native library compatibility, graphics driver/OpenGL/Vulkan behavior, storage/OBB placement, memory pressure, network services, and possible anti-tamper/anti-virtualization checks. GEO Space can diagnose and prepare these conditions but cannot honestly guarantee Free Fire will run on every phone or every game build.
+
+Implementation decision
+
+Use the newer upstream engine revision as a CI-fetched candidate only after applying and validating GEO custom patches. Improve launch diagnostics, lifecycle recovery, package/split/native-library validation, OBB synchronization, WebView-provider detection, and safe fallback behavior. Do not bundle Google Play Store/GMS APKs. Add a clear optional-device-services status path and bilingual documentation. External EXE files are not Android-installable; IPA files require iOS and are handled as unsupported/identified files rather than executed. APK/APKS/APKM/XAPK remain supported where package contents and device ABI/API permit.
